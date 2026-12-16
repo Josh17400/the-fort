@@ -1659,11 +1659,11 @@
       });
     }
 
-    // 5. Arc-Plasma Spire (fort-mounted energy tower, clear of sniper/CIWS/silo/arty)
+    // 5. Arc-Plasma Spire (Master Courtyard Grid: east flank (+0.64, +0.22), mirrored opposite Artillery, above Eng Bay)
     const spireLv = _run.lv.plasma_spire | 0;
     if (spireLv > 0) {
-      const sx = -max(20, ph * 0.56);
-      const sy = max(18, ph * 0.46);
+      const sx = max(18, ph * 0.64);
+      const sy = ph * 0.22;
       _run.spire = {
         id: 'plasma_spire',
         k: 'plasma_spire',
@@ -1671,7 +1671,7 @@
         gasImmune: true,
         x: sx,
         y: sy,
-        ang: PI * 0.75,
+        ang: 0.25,
         cd: 1.0,
         maxCd: spireLv === 1 ? 2.1 : spireLv === 2 ? 1.75 : 1.45,
         charge: 0.4,
@@ -2264,9 +2264,9 @@
     const sp = _run.spire;
     if (!sp) return;
 
-    // Keep spire anchored cleanly on fort perimeter if walls expand mid-run
-    sp.x = -max(20, ph * 0.56);
-    sp.y = max(18, ph * 0.46);
+    // Keep spire anchored cleanly on Master Courtyard Grid (+0.64, +0.22) as walls expand
+    sp.x = max(18, ph * 0.64);
+    sp.y = ph * 0.22;
     sp.maxCd = sp.lv === 1 ? 2.1 : sp.lv === 2 ? 1.75 : 1.45;
     sp.cd -= dt;
     sp.charge = clamp(1 - sp.cd / sp.maxCd, 0, 1);

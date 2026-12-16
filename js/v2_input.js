@@ -63,15 +63,32 @@
   let _keyY = 0;
 
   // Battlefield pointer arbitration state (never includes _joyPointerId)
-  // Modes: 'IDLE' | 'AIM' | 'LASER_DRAG' | 'ARMED_NADE' | 'ARMED_AIR' | 'ARMED_CMD' | 'PINCH' | 'PINCH_DRAIN'
+  // Modes: 'IDLE' | 'AIM' | 'PAN' | 'LASER_DRAG' | 'ARMED_NADE' | 'ARMED_AIR' | 'ARMED_CMD' | 'ARMED_SILO' | 'PINCH' | 'PINCH_DRAIN'
   const _bfPointers = new Map();
   let _bfMode = 'IDLE';
   let _primaryBfId = null;
   let _laserPointerId = null;
-  let _pinch = null;            // { id0, id1, d0, z0 }
+  let _pinch = null;            // { id0, id1, d0, z0, midX, midY, lastT }
+
+  // Camera pan & recenter state
+  let _camWrap = null;
+  let _panBtn = null;
+  let _centerBtn = null;
+  let _camVisible = false;
+  let _panMode = false;         // optional 1-finger / left-drag pan mode
+  let _mousePanActive = false;
+  let _mousePanBtn = -1;
+  let _panLastX = 0;
+  let _panLastY = 0;
+  let _panLastT = 0;
+  let _panVx = 0;
+  let _panVy = 0;
+  let _recentering = false;
+  let _camFrameT = 0;
 
   // Cached layout values to avoid redundant DOM writes
   let _lastJoyStyleKey = '';
+  let _lastCamStyleKey = '';
 
   // ==================== HELPERS ====================
   function isTypingTarget(el) {
@@ -171,9 +188,135 @@
     _primaryBfId = null;
     _laserPointerId = null;
     _pinch = null;
+    _mousePanActive = false;
+    _mousePanBtn = -1;
+    _panVx = 0;
+    _panVy = 0;
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.remove('v2-panning');
+    }
     if (_api) {
       if (_api.mouse) _api.mouse.down = false;
       if (_api.G) _api.G.airAim = null;
+    }
+  }
+
+  // ==================== CAMERA PAN & RECENTER HELPERS ====================
+  function getCamPos() {
+    const G = _api && _api.G;
+    return G ? { x: G.camX || 0, y: G.camY || 0 } : { x: 0, y: 0 };
+  }
+
+  function applyPanWorld(dx, dy) {
+    if (!_api || !_api.G) return;
+    if (!isFinite(dx) || !isFinite(dy)) return;
+    if (typeof _api.panCam === 'function') {
+      _api.panCam(dx, dy);
+      return;
+    }
+    const G = _api.G;
+    const maxPan = Math.max((_api.vision ? _api.vision() : 260) * 0.9, 260);
+    const nx = (G.camX || 0) + dx;
+    const ny = (G.camY || 0) + dy;
+    const d = Math.hypot(nx, ny);
+    if (d > maxPan && d > 0.001) {
+      G.camX = (nx / d) * maxPan;
+      G.camY = (ny / d) * maxPan;
+    } else {
+      G.camX = nx;
+      G.camY = ny;
+    }
+  }
+
+  function applySetCam(x, y) {
+    if (!_api || !_api.G) return;
+    if (!isFinite(x) || !isFinite(y)) return;
+    if (typeof _api.setCam === 'function') {
+      _api.setCam(x, y);
+      return;
+    }
+    const G = _api.G;
+    const maxPan = Math.max((_api.vision ? _api.vision() : 260) * 0.9, 260);
+    const d = Math.hypot(x, y);
+    if (d > maxPan && d > 0.001) {
+      G.camX = (x / d) * maxPan;
+      G.camY = (y / d) * maxPan;
+    } else {
+      G.camX = x;
+      G.camY = y;
+    }
+  }
+
+  function recenterCam(instant) {
+    _panVx = 0;
+    _panVy = 0;
+    if (instant) {
+      _recentering = false;
+      if (_api && typeof _api.recenterCam === 'function') _api.recenterCam();
+      else applySetCam(0, 0);
+    } else {
+      _recentering = true;
+    }
+    syncCamUi();
+  }
+
+  function samplePanVelocity(dxW, dyW, now) {
+    const dt = Math.max(0.008, Math.min(0.08, (now - _panLastT) / 1000));
+    const vx = dxW / dt;
+    const vy = dyW / dt;
+    // Clamp velocity so abrupt lifts never fling violently
+    const spd = Math.hypot(vx, vy);
+    const maxSpd = 900;
+    const s = spd > maxSpd ? maxSpd / spd : 1;
+    _panVx = _panVx * 0.45 + vx * s * 0.55;
+    _panVy = _panVy * 0.45 + vy * s * 0.55;
+  }
+
+  function setPanMode(on) {
+    const next = !!on;
+    if (next === _panMode) return;
+    _panMode = next;
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.toggle('v2-pan-mode', _panMode);
+    }
+    syncCamUi();
+  }
+
+  function stepCameraMotion(now) {
+    if (!_camFrameT) {
+      _camFrameT = now;
+      return;
+    }
+    const dt = Math.max(0, Math.min(0.05, (now - _camFrameT) / 1000));
+    _camFrameT = now;
+    if (!dt || !isBattleActive()) return;
+
+    const activeDrag = _mousePanActive || _bfMode === 'PAN' || _bfMode === 'PINCH';
+    if (_recentering && !activeDrag) {
+      const c = getCamPos();
+      const d = Math.hypot(c.x, c.y);
+      if (d <= 1.2) {
+        _recentering = false;
+        if (_api && typeof _api.recenterCam === 'function') _api.recenterCam();
+        else applySetCam(0, 0);
+      } else {
+        const k = 1 - Math.exp(-11 * dt);
+        applySetCam(c.x * (1 - k), c.y * (1 - k));
+      }
+      return;
+    }
+
+    if (!activeDrag && (_panVx !== 0 || _panVy !== 0)) {
+      const spd = Math.hypot(_panVx, _panVy);
+      if (spd < 4) {
+        _panVx = 0;
+        _panVy = 0;
+      } else {
+        applyPanWorld(_panVx * dt, _panVy * dt);
+        const decay = Math.exp(-7.5 * dt);
+        _panVx *= decay;
+        _panVy *= decay;
+      }
     }
   }
 
@@ -203,13 +346,13 @@
   -webkit-user-select:none;
   user-select:none;
   -webkit-tap-highlight-color:transparent;
-  left:calc(var(--v2-joy-x, 12px) - 24px);
-  bottom:calc(var(--v2-joy-b, 108px) - 24px);
+  left:var(--v2-joy-left, calc(var(--bsL, 12px) + 6px));
+  bottom:var(--v2-joy-bottom, calc(var(--bsB, 14px) + 8px));
 }
 #hud #v2JoyZone.on{display:flex}
 body.lefty #hud #v2JoyZone{
   left:auto;
-  right:calc(var(--v2-joy-x, 12px) - 24px);
+  right:var(--v2-joy-left, calc(var(--bsR, 12px) + 6px));
 }
 #hud #v2JoyBase{
   position:relative;
@@ -258,6 +401,62 @@ body.lefty #hud #v2JoyZone{
   transition:transform 110ms ease-out;
 }
 body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
+/* Camera Pan & Recenter compact translucent pill */
+body.v2-pan-mode #cv{cursor:grab}
+body.v2-panning #cv{cursor:grabbing!important}
+#hud #v2CamWrap{
+  position:fixed;
+  z-index:5;
+  top:var(--v2-cam-t, calc(var(--mt) + var(--bsT)));
+  right:var(--v2-cam-r, calc(var(--m) + 116px + var(--bsR)));
+  display:none;
+  align-items:center;
+  gap:6px;
+  pointer-events:none;
+}
+#hud #v2CamWrap.on{display:flex}
+#hud #v2CamWrap .v2cam-btn{
+  position:relative;
+  min-width:44px;
+  height:44px;
+  padding:0 9px;
+  border-radius:12px;
+  display:inline-flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:2px;
+  pointer-events:auto;
+  touch-action:manipulation;
+  background:rgba(18,22,14,.74);
+  border:1px solid rgba(190,210,150,.26);
+  color:var(--tx, #e6ead9);
+  font:800 10px/1 var(--fd, Oxanium, sans-serif);
+  letter-spacing:.06em;
+  box-shadow:0 4px 12px rgba(0,0,0,.3);
+  transition:transform 110ms ease-out, border-color 140ms ease, background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+#hud #v2CamWrap .v2cam-btn:active{transform:scale(.94)}
+#hud #v2CamWrap .v2cam-btn svg{flex:none;display:block}
+#hud #v2CamWrap .v2cam-btn.on{
+  background:rgba(56,42,14,.88);
+  border-color:rgba(255,207,90,.82);
+  color:var(--gh, #ffcf5a);
+  box-shadow:0 0 14px rgba(227,181,60,.34);
+}
+#hud #v2CamWrap #v2CenterBtn.amber{
+  background:rgba(62,40,12,.86);
+  border-color:rgba(255,179,71,.85);
+  color:#ffcf5a;
+  box-shadow:0 0 14px rgba(255,179,71,.3);
+}
+#hud #v2CamWrap #v2CenterBtn.off{
+  display:none!important;
+}
+#hud #v2CamWrap .v2cam-btn kbd{
+  top:-6px;
+  right:-6px;
+}
 `;
       document.head.appendChild(style);
     }
@@ -280,6 +479,109 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
       _joyThumb = zone.querySelector('#v2JoyThumb');
       bindJoyEvents();
     }
+
+    if (!_camWrap) {
+      let wrap = document.getElementById('v2CamWrap');
+      if (!wrap) {
+        wrap = document.createElement('div');
+        wrap.id = 'v2CamWrap';
+        wrap.setAttribute('role', 'group');
+        wrap.setAttribute('aria-label', 'Camera controls');
+        wrap.innerHTML =
+          '<button type="button" class="v2cam-btn off" id="v2CenterBtn" title="Recenter camera (C / Home)" aria-label="Recenter camera">' +
+            '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+              '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>' +
+            '</svg>' +
+            '<b>CENTER</b><kbd>C</kbd>' +
+          '</button>' +
+          '<button type="button" class="v2cam-btn" id="v2PanBtn" title="Toggle 1-finger / drag camera pan" aria-label="Toggle camera pan mode" aria-pressed="false">' +
+            '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+              '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>' +
+            '</svg>' +
+            '<b>PAN</b>' +
+          '</button>';
+        hud.appendChild(wrap);
+      }
+      _camWrap = wrap;
+      _panBtn = wrap.querySelector('#v2PanBtn');
+      _centerBtn = wrap.querySelector('#v2CenterBtn');
+      bindCamUiEvents();
+    }
+  }
+
+  function bindCamUiEvents() {
+    if (!_camWrap) return;
+    const stopLeak = function (e) { e.stopPropagation(); };
+    _camWrap.addEventListener('pointerdown', stopLeak);
+    _camWrap.addEventListener('mousedown', stopLeak);
+    _camWrap.addEventListener('touchstart', stopLeak, { passive: true });
+
+    if (_panBtn) {
+      _panBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!isBattleActive()) return;
+        setPanMode(!_panMode);
+        if (_api && _api.sfx) _api.sfx('buy');
+      });
+    }
+    if (_centerBtn) {
+      _centerBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!isBattleActive()) return;
+        recenterCam(false);
+        if (_api && _api.sfx) _api.sfx('buy');
+      });
+    }
+  }
+
+  function syncCamUi() {
+    if (!_camWrap || !_api) return;
+    const show = isBattleActive();
+    if (show !== _camVisible) {
+      _camVisible = show;
+      _camWrap.classList.toggle('on', show);
+    }
+    if (!show) return;
+
+    const HL = _api.HL || {};
+    const HS = _api.HS || { t: 0, r: 0, b: 0, l: 0 };
+    const mode = HL.mode || 'desk';
+    const m = mode === 'desk' ? 20 : mode === 'port' ? 12 : 10;
+    const mt = mode === 'desk' ? 20 : mode === 'port' ? 8 : 10;
+
+    let topPx, rightPx;
+    if (mode === 'desk') {
+      // Desktop Row 1: sit cleanly to the left of #speedBtn (which is at m + 52, width 56 -> ends at m + 108)
+      topPx = mt + (HS.t || 0);
+      rightPx = m + (HS.r || 0) + 116;
+    } else {
+      // Mobile Portrait / Landscape Row 2: sit cleanly to the left of #zoomBtn (and #dirBtn when active)
+      topPx = mt + 52 + (HS.t || 0);
+      const dirEl = document.getElementById('dirBtn');
+      const dirVisible = !!(dirEl && !dirEl.classList.contains('off'));
+      rightPx = m + (HS.r || 0) + (dirVisible ? 112 : 52);
+    }
+
+    const styleKey = `${Math.round(topPx)}|${Math.round(rightPx)}`;
+    if (styleKey !== _lastCamStyleKey) {
+      _lastCamStyleKey = styleKey;
+      _camWrap.style.setProperty('--v2-cam-t', Math.round(topPx) + 'px');
+      _camWrap.style.setProperty('--v2-cam-r', Math.round(rightPx) + 'px');
+    }
+
+    if (_panBtn) {
+      _panBtn.classList.toggle('on', _panMode);
+      _panBtn.setAttribute('aria-pressed', _panMode ? 'true' : 'false');
+    }
+
+    if (_centerBtn) {
+      const c = getCamPos();
+      const offCenter = Math.hypot(c.x, c.y) > 12;
+      _centerBtn.classList.toggle('off', !offCenter);
+      _centerBtn.classList.toggle('amber', offCenter);
+    }
   }
 
   function syncJoyLayoutAndVisibility() {
@@ -294,44 +596,36 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
 
     const HL = _api.HL || {};
     const HS = _api.HS || { t: 0, r: 0, b: 0, l: 0 };
-    const G = _api.G;
     const mode = HL.mode || 'desk';
     const lefty = !!(typeof document !== 'undefined' && document.body && document.body.classList.contains('lefty'));
-    const hasWalls = !!(G && G.wallMax > 0);
     const hasArty = !!(_api.L && _api.L('arty') > 0);
 
     // Visual base ring: 56-64 CSS px
     const size = mode === 'land' ? 56 : mode === 'port' ? 60 : 64;
-    const bh = mode === 'desk' ? (hasWalls ? 68 : 40) : (hasWalls ? 76 : 42);
     const sideInset = lefty ? (HS.r || 0) : (HS.l || 0);
     const bottomInset = HS.b || 0;
 
-    let xOff, bOff;
+    let leftOff, bottomOff;
     if (mode === 'port') {
-      // Lower-left (or lower-right in lefty) above the health/walls bars + optional artillery bar
-      xOff = sideInset + 16;
-      bOff = bottomInset + 12 + bh + (hasArty ? 50 : 14);
+      // Bottom-left safe-area corner (WALLS/HEALTH moved to top-left); mirrored to bottom-right in body.lefty
+      leftOff = sideInset + 6;
+      bottomOff = bottomInset + 10;
     } else if (mode === 'land') {
-      // Compact landscape: sit just above bars, or shift beside the 132px artillery chip so it stays low
-      if (hasArty) {
-        xOff = sideInset + 10 + 144;
-        bOff = bottomInset + 10 + bh + 8;
-      } else {
-        xOff = sideInset + 18;
-        bOff = bottomInset + 10 + bh + 12;
-      }
+      // Bottom-left safe-area corner in landscape; mirrored to bottom-right in body.lefty
+      leftOff = sideInset + 6;
+      bottomOff = bottomInset + 8;
     } else {
       // Touch tablet / desk mode with touch active: bars are centered, so lower-left corner is open!
-      xOff = sideInset + 24;
-      bOff = bottomInset + 24 + (hasArty ? 48 : 0);
+      leftOff = sideInset + 12;
+      bottomOff = bottomInset + 14 + (hasArty ? 48 : 0);
     }
 
-    const key = `${size}|${Math.round(xOff)}|${Math.round(bOff)}`;
+    const key = `${size}|${Math.round(leftOff)}|${Math.round(bottomOff)}`;
     if (key !== _lastJoyStyleKey) {
       _lastJoyStyleKey = key;
       _joyZone.style.setProperty('--v2-joy-s', size + 'px');
-      _joyZone.style.setProperty('--v2-joy-x', Math.round(xOff) + 'px');
-      _joyZone.style.setProperty('--v2-joy-b', Math.round(bOff) + 'px');
+      _joyZone.style.setProperty('--v2-joy-left', Math.round(leftOff) + 'px');
+      _joyZone.style.setProperty('--v2-joy-bottom', Math.round(bottomOff) + 'px');
     }
   }
 
@@ -433,16 +727,24 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
     const G = _api && _api.G;
     _bfMode = 'PINCH';
     _primaryBfId = null;
+    _recentering = false;
+    _panVx = 0;
+    _panVy = 0;
     if (_api && _api.mouse) _api.mouse.down = false;
-    // Cancel uncommitted air drag aim without consuming airArmed / nadeArmed / cm.arm!
+    // Cancel uncommitted air drag aim without consuming airArmed / nadeArmed / cm.arm / siloArmed!
     if (G) G.airAim = null;
 
     const d0 = Math.max(12, Math.hypot(p0.x - p1.x, p0.y - p1.y));
+    const midX = (p0.x + p1.x) * 0.5;
+    const midY = (p0.y + p1.y) * 0.5;
+    _panLastT = performance.now();
     _pinch = {
       id0: p0.id,
       id1: p1.id,
       d0,
-      z0: G ? (G.uZoom || 1) : 1
+      z0: G ? (G.uZoom || 1) : 1,
+      midX,
+      midY
     };
   }
 
@@ -450,6 +752,21 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
     const G = _api.G;
     const mouse = _api.mouse;
     const sc = _api.sc || 1;
+
+    // Priority -1: Optional 1-finger Camera Pan mode — pans without shooting or wasting armed powers
+    if (_panMode) {
+      _bfMode = 'PAN';
+      _primaryBfId = e.pointerId;
+      _recentering = false;
+      _panVx = 0;
+      _panVy = 0;
+      _panLastX = e.clientX;
+      _panLastY = e.clientY;
+      _panLastT = performance.now();
+      mouse.down = false;
+      return;
+    }
+
     _api.toWorld(e);
 
     // Priority 0: Armed Manual Missile Silo (v2_base_ops.js — uncommitted until release so 2nd finger can pinch safely)
@@ -596,6 +913,39 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
           if (d > 4 && _pinch.d0 > 0) {
             _api.setZoom(_pinch.z0 * (d / _pinch.d0));
           }
+          // Simultaneous 2-finger midpoint pan with inertia sampling
+          const midX = (p0.x + p1.x) * 0.5;
+          const midY = (p0.y + p1.y) * 0.5;
+          const dmx = midX - _pinch.midX;
+          const dmy = midY - _pinch.midY;
+          if (Math.abs(dmx) > 0.01 || Math.abs(dmy) > 0.01) {
+            const sc = _api.sc || 1;
+            const dxW = -dmx / sc;
+            const dyW = -dmy / sc;
+            const now = performance.now();
+            applyPanWorld(dxW, dyW);
+            samplePanVelocity(dxW, dyW, now);
+            _panLastT = now;
+            _pinch.midX = midX;
+            _pinch.midY = midY;
+          }
+        }
+        return;
+      }
+
+      if (_bfMode === 'PAN' && e.pointerId === _primaryBfId) {
+        const dmx = e.clientX - _panLastX;
+        const dmy = e.clientY - _panLastY;
+        if (Math.abs(dmx) > 0.01 || Math.abs(dmy) > 0.01) {
+          const sc = _api.sc || 1;
+          const dxW = -dmx / sc;
+          const dyW = -dmy / sc;
+          const now = performance.now();
+          applyPanWorld(dxW, dyW);
+          samplePanVelocity(dxW, dyW, now);
+          _panLastX = e.clientX;
+          _panLastY = e.clientY;
+          _panLastT = now;
         }
         return;
       }
@@ -658,6 +1008,15 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
         return;
       }
 
+      if (_bfMode === 'PAN') {
+        if (e.pointerId === _primaryBfId) {
+          _primaryBfId = null;
+          _bfMode = _bfPointers.size > 0 ? 'PINCH_DRAIN' : 'IDLE';
+          if (mouse) mouse.down = false;
+        }
+        return;
+      }
+
       if (e.pointerId === _primaryBfId) {
         const mode = _bfMode;
         _primaryBfId = null;
@@ -693,16 +1052,95 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
     global.addEventListener('pointermove', onBfMove);
     global.addEventListener('pointerup', onBfEnd);
     global.addEventListener('pointercancel', onBfEnd);
+
+    // Desktop Mouse Panning: Right-drag, Middle-drag, Shift + Left-drag, or Left-drag when PAN mode is active.
+    // Capture phase intercepts cleanly before index.html/baseOps mousedown so panning NEVER shoots or wastes powers.
+    cv.addEventListener('mousedown', function (e) {
+      if (!isBattleActive()) return;
+      const isPan = (e.button === 2) || (e.button === 1) || (e.button === 0 && (e.shiftKey || _panMode));
+      if (!isPan) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      _mousePanActive = true;
+      _mousePanBtn = e.button;
+      _recentering = false;
+      _panVx = 0;
+      _panVy = 0;
+      _panLastX = e.clientX;
+      _panLastY = e.clientY;
+      _panLastT = performance.now();
+      if (_api && _api.mouse) _api.mouse.down = false;
+      if (typeof document !== 'undefined' && document.body) {
+        document.body.classList.add('v2-panning');
+      }
+    }, true);
+
+    global.addEventListener('mousemove', function (e) {
+      if (!_mousePanActive) return;
+      if (!isBattleActive()) {
+        _mousePanActive = false;
+        _mousePanBtn = -1;
+        if (typeof document !== 'undefined' && document.body) document.body.classList.remove('v2-panning');
+        return;
+      }
+      e.preventDefault();
+      const dmx = e.clientX - _panLastX;
+      const dmy = e.clientY - _panLastY;
+      if (Math.abs(dmx) > 0.01 || Math.abs(dmy) > 0.01) {
+        const sc = _api.sc || 1;
+        const dxW = -dmx / sc;
+        const dyW = -dmy / sc;
+        const now = performance.now();
+        applyPanWorld(dxW, dyW);
+        samplePanVelocity(dxW, dyW, now);
+        _panLastX = e.clientX;
+        _panLastY = e.clientY;
+        _panLastT = now;
+      }
+    });
+
+    global.addEventListener('contextmenu', function (e) {
+      if (_mousePanActive) e.preventDefault();
+    }, true);
+
+    global.addEventListener('mouseup', function (e) {
+      if (!_mousePanActive) return;
+      if (_mousePanBtn !== -1 && e.button !== _mousePanBtn) return;
+      _mousePanActive = false;
+      _mousePanBtn = -1;
+      if (typeof document !== 'undefined' && document.body) {
+        document.body.classList.remove('v2-panning');
+      }
+      if (_api && _api.mouse) _api.mouse.down = false;
+    });
   }
 
-  // ==================== DESKTOP KEYBOARD (WASD + ARROWS) ====================
+  // ==================== DESKTOP KEYBOARD (WASD + ARROWS + CAMERA HOTKEYS) ====================
   function bindKeyboard() {
+    // Capture-phase Escape cancels active 1-finger PAN mode before index.html pauses the run
     global.addEventListener('keydown', function (e) {
-      if (!MOVE_CODES[e.code]) return;
+      if (e.code !== 'Escape' || !_panMode) return;
+      if (isTypingTarget(document.activeElement) || isTypingTarget(e.target)) return;
+      if (!isBattleActive()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setPanMode(false);
+    }, true);
+
+    global.addEventListener('keydown', function (e) {
       // Do not hijack typing or modals or menus
       if (isTypingTarget(document.activeElement) || isTypingTarget(e.target)) return;
       if (!isBattleActive()) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // KeyC / Home: smoothly recenter battlefield camera to (0, 0)
+      if ((e.code === 'KeyC' || e.code === 'Home') && !e.repeat) {
+        e.preventDefault();
+        recenterCam(false);
+        return;
+      }
+
+      if (!MOVE_CODES[e.code]) return;
 
       if (e.code.startsWith('Arrow')) {
         e.preventDefault();
@@ -750,7 +1188,14 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
       syncJoyLayoutAndVisibility();
     },
 
+    panCam: applyPanWorld,
+    setCam: applySetCam,
+    recenterCam,
+    setPanMode,
+    getPanMode() { return _panMode; },
+
     get state() {
+      const c = getCamPos();
       return {
         joyPointerId: _joyPointerId,
         joyX: _joyX,
@@ -766,6 +1211,12 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
         primaryBfId: _primaryBfId,
         laserPointerId: _laserPointerId,
         pinchActive: _bfMode === 'PINCH',
+        panMode: _panMode,
+        mousePanActive: _mousePanActive,
+        recentering: _recentering,
+        camX: c.x,
+        camY: c.y,
+        camVisible: _camVisible,
         inputOwnsTouch: !!V2.inputOwnsTouch
       };
     }
@@ -783,38 +1234,49 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
     bindCanvasArbitration(api.cv);
     bindKeyboard();
     syncJoyLayoutAndVisibility();
+    syncCamUi();
   }, -20);
 
   V2.on('startRun', function () {
     resetAll();
+    setPanMode(false);
+    recenterCam(true);
     ensureJoyDom();
     syncJoyLayoutAndVisibility();
+    syncCamUi();
   }, -20);
 
   V2.on('endRun', function () {
     resetAll();
+    setPanMode(false);
+    recenterCam(true);
     syncJoyLayoutAndVisibility();
+    syncCamUi();
   }, -20);
 
   V2.on('pause', function () {
     resetAll();
     syncJoyLayoutAndVisibility();
+    syncCamUi();
   }, -20);
 
   V2.on('bgPause', function () {
     resetAll();
     syncJoyLayoutAndVisibility();
+    syncCamUi();
   }, -20);
 
   V2.on('resize', function () {
     _lastJoyStyleKey = '';
+    _lastCamStyleKey = '';
     syncJoyLayoutAndVisibility();
+    syncCamUi();
   });
 
   V2.on('preUpdate', function () {
     // Auto-clear if perk selection or modal interrupted live play
     if (!isBattleActive()) {
-      if (_joyPointerId !== null || _heldKeys.size || _bfPointers.size) {
+      if (_joyPointerId !== null || _heldKeys.size || _bfPointers.size || _mousePanActive) {
         resetAll();
       }
       return;
@@ -828,6 +1290,8 @@ body.rm #hud #v2JoyZone:not(.active) #v2JoyThumb{transition:none}
   }, -20);
 
   V2.on('drawHud', function () {
+    stepCameraMotion(performance.now());
     syncJoyLayoutAndVisibility();
+    syncCamUi();
   }, 10);
 })(typeof window !== 'undefined' ? window : globalThis);

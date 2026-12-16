@@ -984,7 +984,19 @@ Additive modular overhaul preserving `index.html` lexical globals, all Owner Rul
 14. `js/v2_ui.js` — Military-industrial UI polish (`<style id="v2UiCss">`), 3-tier Settings Graphics Preset Picker + live `#v2GfxStatus` badge + Reduced Lightning Flash (`#sNoFlash`), 2-tap `RESPEC TREE` in Command, `#v2SiloWrap` styling, `#v2TelGas`/`#v2TelStorm`/`#v2TelMed`/`#v2TelEng` telemetry pills, and strict Owner Rules enforcement.
 
 ### Final Verification Status (v2.0.0)
-- `node native/check_game.cjs`: 4 inline script blocks + 14/14 `js/v2_*.js` modules compiled, 7 `fort_*` SKUs, 31 `Shell` members.
+- `node native/check_game.cjs`: 4 inline script blocks + 17/17 `js/v2_*.js` modules compiled, 7 `fort_*` SKUs, 31 `Shell` members.
 - `node native/test_shell.cjs`: 124 passed, 0 failed.
 - `node tools/analytics/test.mjs`: 13 passed, 0 failed.
-- Wave 65 Heavy-Combat Chaos Benchmark (all 14 modules, `2560x1600` 2x HiDPI, 130+ enemies, 2 bosses, gas, thunderstorm, 96 lights): **99.5 FPS** (`p50: 10.0ms`, `p95: 10.1ms`, `p99: 10.2ms`, `drawMs: 3.45ms`, `simMs: 0.95ms`, `dc: 9`, `0` uploads/frame, `0` evictions, `readbacks: 0`), 0 console/page errors, WebGL context-loss/restore + Medium/Low/Canvas2D fallback + iPhone `390x844@2x` & `844x390` all GREEN.
+- Wave 65 Heavy-Combat Chaos + Mk III OMEGA Super Weapon Benchmark (all 17 modules, `2560x1600` 2x HiDPI, 130+ enemies, boss, gas, thunderstorm, 60-drone Hive-Mind): **98.9–100.0 FPS** (`p50: 9.8ms`, `p95: 11.8ms`, `drawMs: 2.56–2.82ms`, `dc: 9`, `0` uploads/frame, `0` evictions, `readbacks: 0`), 0 console/page errors, iPhone `390x844@2x` & `844x390@2x` all GREEN.
+
+### Post-Build 34 Additions (v2.0.0 TestFlight Update)
+- **Skunkworks Super Weapons (3 new modules — load order 15–17 before `js/v2_ui.js`):**
+  - `js/v2_models_superweapons.js` (2,313 lines, Astra `max`): 6 evolving Super Weapon models × 3 Marks (`Mk I Prototype` -> `Mk II Heavy` -> `Mk III OMEGA`) with lazy sprite baking, zero per-frame canvas allocs, world FX, Hangar turntable + **TEST FIRE** preview, icons, and dynamic ChaosGL2 PBR lights (`behemoth`, `valkyrie`, `ratte`, `archangel`, `titanx`, `hivemind`).
+  - `js/v2_superweapons.js`: `S.sw` save persistence, Option A RP unlock gates (`W35/45/55/70/85/100`), 5 modular tracks Lv 0–10 (Cash + Lv 5/10 RP breakthroughs; Valor + RP for `omega`), `+1/+5/+10` atomic bulk upgrades, Option A 1x/run deployment + 25-wave recharge at `hull >= 8`, full combat loops & Omega Finishers, `STAT_SRC.superw` attribution.
+  - `js/v2_superweapons_ui.js` (Astra `max`): Dedicated full-screen `SUPER WEAPON HANGAR` (`#swHangar`) reachable from Base `#swCard` and R&D Apex Tech `#swApexBanner` (4-tab dock untouched), live interactive turntable stage with **TEST FIRE** & **PREVIEW MARK I/II/III**, `+1/+5/+10` bulk toggle, celebratory Mk II/III evolution banner, and zero-overlap Battle HUD **UNLEASH** button (`#v2SwWrap`, `KeyZ`).
+- **`+1 | +5 | +10` Mass Upgrades (`index.html`):** Native Armory `#armBulk` segmented toggle (`S.set.armBulk`) with exact cumulative cost, `UPGRADE +N` / `MAX +N` labels, and single atomic purchase/save.
+- **Battlefield Camera Pan & Recenter (`index.html`, `js/v2_input.js`, `js/v2_chaosgl2.js`):** `G.camX`/`G.camY` across High WebGL2, Medium, and Low; mobile 2-finger pan + pinch-zoom simultaneously, 1-finger `PAN` toggle, amber `CENTER` button; desktop Right/Middle/Shift-drag + `C`/`Home` recenter.
+- **iPhone Real-Device UI & Fort Polish:**
+  - Moved phone `WALLS / HEALTH` bars to top-left under status/fuel (`index.html`) and pinned `#v2JoyZone` to the clean bottom-left corner (`js/v2_input.js`, `js/v2_ui.js`, 0 overlaps in Portrait & Landscape).
+  - Re-laid out all 15 interior fort buildings onto a collision-free symmetrical Master Courtyard Grid: Med Bay SW corner & Engineering Bay SE corner with north-facing doors (`js/v2_base_ops.js`), plus aligned Radar, Plasma Spire, Artillery, AA, SAM, Silo, Sniper, CIWS, and 4 Helipads (`index.html`, `js/v2_balance.js`, `js/v2_expansion.js`).
+  - Overhauled Tier-0 wooden fort floor (`js/v2_models_emplacements.js`) from repeating pillowed `52x52` tiles to a continuous flat, matte, staggered weathered timber deck (zero brick repetition, zero bowing; T1–T6 floors flattened too).

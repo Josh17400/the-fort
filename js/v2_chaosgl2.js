@@ -1276,7 +1276,7 @@ void main() {
 
   // Current frame camera & lighting uniforms
   let curResW = 1, curResH = 1;
-  let curCamOffX = 0, curCamOffY = 0, curCamScale = 1;
+  let curCamOffX = 0, curCamOffY = 0, curCamScale = 1, curCamX = 0, curCamY = 0;
   let curSunDir = [0.45, 0.45, 0.77];
   let curSunCol = [0.95, 0.92, 0.86];
   let curAmbCol = [0.32, 0.34, 0.38];
@@ -3079,7 +3079,7 @@ void main() {
         const al = sm.a * 1.25 * k * Math.min(1, (1 - k) * 8);
         if (al < 0.01) continue;
         const r = sm.r * 1.42;
-        if (Math.abs(sm.x) - r > vw || Math.abs(sm.y) - r > vh) continue;
+        if (Math.abs(sm.x - curCamX) - r > vw || Math.abs(sm.y - curCamY) - r > vh) continue;
         const spr = global.smokeSpr('220,220,220', (sm.v || 0) & 3);
         const col = (sm.col && sm.col.indexOf(',') > 0)
           ? parseRgbCsvObj(sm.col, FALLBACK_SMOKE_COL)
@@ -3637,6 +3637,8 @@ void main() {
     curCamScale = p.sc * p.dpr;
     curCamOffX = (p.VW * 0.5 + p.sx) * p.dpr;
     curCamOffY = (p.VH * 0.5 + p.sy) * p.dpr;
+    curCamX = Number.isFinite(p.camX) ? p.camX : (Number.isFinite(G.camX) ? G.camX : 0);
+    curCamY = Number.isFinite(p.camY) ? p.camY : (Number.isFinite(G.camY) ? G.camY : 0);
     curSightRad = p.sight || 400;
     curVisionRad = p.vision || 420;
     curTime = G.time || 0;

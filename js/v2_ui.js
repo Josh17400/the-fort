@@ -778,16 +778,11 @@ body #medalToast {border-color:#ffd979ad}
   #hud[data-mode=desk] .dpill .dmi {display:none}
 }
 
-/* The 108px input zone extends 24px below its anchor. Reserve that entire box.
-   The input module takes its actual centre from #v2JoyBase on pointerdown. */
-/* The phone ticker takes up to two 24px lines and a gap above artillery.
-   On tall phones its baseline moves to a fixed 176px above the safe bottom. */
-#hud[data-mode=port] #v2JoyZone {left:var(--bsL);bottom:calc(var(--v2-joy-b,108px) + 56px)}
-body.lefty #hud[data-mode=port] #v2JoyZone {left:auto;right:var(--bsR)}
-#hud[data-mode=land] #v2JoyZone {
-  left:calc(var(--bsL) + var(--gw,176px) + 16px);bottom:calc(var(--bsB) + 10px);
-}
-body.lefty #hud[data-mode=land] #v2JoyZone {left:auto;right:calc(var(--bsR) + var(--gw,176px) + 16px)}
+/* Mobile WALLS/HEALTH bars moved to top-left; pin joystick cleanly in the vacated bottom-left corner. */
+#hud[data-mode=port] #v2JoyZone {left:calc(var(--bsL) + 6px);bottom:calc(var(--bsB) + 10px)}
+body.lefty #hud[data-mode=port] #v2JoyZone {left:auto;right:calc(var(--bsR) + 6px)}
+#hud[data-mode=land] #v2JoyZone {left:calc(var(--bsL) + 6px);bottom:calc(var(--bsB) + 8px)}
+body.lefty #hud[data-mode=land] #v2JoyZone {left:auto;right:calc(var(--bsR) + 6px)}
 #hud[data-mode=desk] #v2JoyZone {bottom:calc(var(--v2-joy-b,24px) - 8px)}
 #hud[data-mode=port] .rbtn.pwb {--s:60px}
 #hud[data-mode=land] .rbtn.pwb {--s:58px}
@@ -812,7 +807,6 @@ body.lefty #hud[data-mode=port]:is(.cmd,:has(#cpL:not([hidden]))) #armChip {
   right:calc(116px + var(--bsR));left:calc(90px + var(--bsL));
 }
 @media (min-height:700px) {
-  #hud[data-mode=port] #v2JoyZone {bottom:calc(var(--bsB) + 234px)}
   /* Two rows leave the full-width feed clear and keep all four powers in reach. */
   #hud[data-mode=port] :is(#cp0,#cp1) {--y:238px}
   #hud[data-mode=port] :is(#cp2,#cpL) {--y:306px}

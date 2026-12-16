@@ -271,6 +271,9 @@
     infantry: null,
     bosses: null,
     baseOps: null,
+    superw: null,
+    superwModels: null,
+    superwUI: null,
 
     // Shared weather/hazard telemetry (read by chaosgl2 & anim; driven by Wave 2 hazards)
     weather: {

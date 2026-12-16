@@ -590,14 +590,22 @@
   }
 
   function planks(x,y,w,h,n) {
+    box(x,y,w,h,'#2c2015');
+    const r=h/n;
     for(let i=0;i<n;i++) {
-      const b=y+h*i/n,r=h/n,col=tone('#885d3a',rnd()*.28-.08);
-      panel(x,b,w,r,col,.11,.14);
-      for(let j=0;j<4;j++) {
-        const q=x+rnd()*w*.7,v=b+r*rnd();
-        line([q,v,q+w*.2,v+.1,q+w*.3,v],j%2?'#25170570':'#ffeaba49',.11);
+      const b=y+i*r, bh=max(.2,r-.22), col=tone('#7c5f43',rnd()*.16-.08);
+      box(x+.1,b+.11,w-.2,bh,col);
+      // Flat, strictly straight horizontal woodgrain fibers (zero pillow bevels).
+      for(let j=0;j<3;j++) {
+        const q=x+.25+rnd()*max(.1,w*.6), len=min(w-(q-x)-.25,w*(.18+rnd()*.32)), v=b+.22+rnd()*max(.1,bh-.3);
+        box(q,v,len,.13,j%2?'rgba(32,20,10,.2)':'rgba(218,195,158,.11)');
       }
-      bolts(x+.53,b+r/2,x+w-.53,b+r/2,2,.13);
+      // Crisp flat dark plank seam and tiny iron nails near board ends.
+      box(x,b,w,.14,'rgba(24,15,8,.52)');
+      for(const nx of [x+.55,x+w-.55]) {
+        oval(nx,b+r*.33,.13,.13,'#241a11');
+        oval(nx,b+r*.68,.13,.13,'#241a11');
+      }
     }
   }
   function paintTower(t) {
@@ -1272,30 +1280,216 @@
   // ── Fort modules. Each side runs west to east in its own frame, with
   // the ditch to the north. Only placement and span depend on wall level.
   const masonry=['#94724b','#9b9b91','#747e80','#b8a47c','#65736b','#547285','#465973'];
-  function deckTile(t) {
-    const col=['#76573f','#76756a','#707473','#787a76','#697473','#526775','#48596c'][t];
-    box(-26,-26,52,52,col);
-    if(t===0) {
-      for(let i=0;i<2;i++) planks(-26+i*26,-26,26,52,14);
-      for(const x of [-13,13]) bolts(x,-24,x,24,14,.18);
+  // Full-courtyard flat procedural deck painter (runs inside fortStatic's offscreen
+  // composite or gallery canvas — zero repeating tiles, zero bowed pillow bevels).
+  function paintCourtyardFloor(c,r,d) {
+    let st=(4242+d*1973+round(r)*31)|0;
+    const rn=()=>{ st=(Math.imul(st,1664525)+1013904223)|0; return (st>>>0)/4294967296; };
+    const w=2*r;
+    c.save();
+    c.beginPath(); c.rect(-r,-r,w,w); c.clip();
+    if(d===0) {
+      // Tier-0 wooden outpost deck: flat matte staggered long timber planks.
+      const palette=['#786046','#715a42','#80674c','#6d573f','#7c6449','#69533c','#755d44'];
+      c.fillStyle='#2a1e13';
+      c.fillRect(-r,-r,w,w);
+      const bw=3.45, seam=.24, jSeam=.22;
+      let row=0;
+      for(let y=-r;y<r;y+=bw,row++) {
+        const bh=min(bw,r-y)-seam;
+        if(bh<=.1) continue;
+        // Staggered running-bond offset so joints never line up across rows.
+        let x=-r-((row*13.7+rn()*19)%29);
+        while(x<r) {
+          const bl=18+rn()*26;
+          const x0=max(-r,x), x1=min(r,x+bl-jSeam), segW=x1-x0;
+          if(segW>.2) {
+            const base=palette[(rn()*palette.length)|0];
+            c.fillStyle=tone(base,(rn()-.5)*.08);
+            c.fillRect(x0,y+seam*.5,segW,bh);
+            // Subtle straight horizontal woodgrain fibers (never curved, zero bevels).
+            const fibers=3+((segW/8)|0);
+            for(let f=0;f<fibers;f++) {
+              const fx=x0+rn()*segW*.78, fl=min(x1-fx,3+rn()*min(16,segW*.55));
+              const fy=y+seam*.5+.25+rn()*max(.2,bh-.55);
+              c.fillStyle=f%3?'rgba(32,20,10,.13)':'rgba(218,196,162,.075)';
+              c.fillRect(fx,fy,fl,.15+rn()*.11);
+            }
+            // Occasional subtle weathered knot dot.
+            if(rn()<.18 && segW>7) {
+              const kx=x0+2+rn()*(segW-4), ky=y+seam*.5+bh*(.3+rn()*.4);
+              c.fillStyle='rgba(36,23,12,.32)';
+              c.beginPath(); c.ellipse(kx,ky,.52+rn()*.3,.26+rn()*.12,0,0,TAU); c.fill();
+            }
+            // Tiny realistic nail pairs at real staggered butt-joints.
+            c.fillStyle='rgba(26,18,11,.68)';
+            const nOff=.72;
+            if(x>-r+.5 && x+nOff<r-.3) {
+              c.fillRect(x+nOff-.16,y+seam*.5+bh*.26,.32,.32);
+              c.fillRect(x+nOff-.16,y+seam*.5+bh*.72-.16,.32,.32);
+            }
+            if(x+bl<r-.5 && x+bl-jSeam-nOff>-r+.3) {
+              c.fillRect(x+bl-jSeam-nOff-.16,y+seam*.5+bh*.26,.32,.32);
+              c.fillRect(x+bl-jSeam-nOff-.16,y+seam*.5+bh*.72-.16,.32,.32);
+            }
+          }
+          x+=bl;
+        }
+        // Crisp thin horizontal seam line.
+        c.fillStyle='rgba(22,14,8,.46)';
+        c.fillRect(-r,y,w,seam);
+      }
+      // Subtle boot-worn & cart-worn traffic path from South Gate to Central Keep.
+      const pathW=max(10,min(18,r*.28));
+      const pg=c.createLinearGradient(-pathW,0,pathW,0);
+      pg.addColorStop(0,'rgba(148,125,94,0)');
+      pg.addColorStop(.32,'rgba(148,125,94,.13)');
+      pg.addColorStop(.5,'rgba(160,136,102,.18)');
+      pg.addColorStop(.68,'rgba(148,125,94,.13)');
+      pg.addColorStop(1,'rgba(148,125,94,0)');
+      c.fillStyle=pg;
+      c.fillRect(-pathW,0,pathW*2,r);
+      // Soft worn apron around the central command keep.
+      const keepR=min(r*.58,34);
+      const kg=c.createRadialGradient(0,0,keepR*.2,0,0,keepR);
+      kg.addColorStop(0,'rgba(154,132,100,.14)');
+      kg.addColorStop(.7,'rgba(136,114,84,.08)');
+      kg.addColorStop(1,'rgba(136,114,84,0)');
+      c.fillStyle=kg; c.beginPath(); c.arc(0,0,keepR,0,TAU); c.fill();
+      // Subtle packed-dirt & wind-blown dust drift tucked near the inner wall edges.
+      const drift=min(11,r*.22);
+      const dg0=c.createLinearGradient(0,-r,0,-r+drift);
+      dg0.addColorStop(0,'rgba(82,66,46,.34)'); dg0.addColorStop(1,'rgba(82,66,46,0)');
+      c.fillStyle=dg0; c.fillRect(-r,-r,w,drift);
+      const dg2=c.createLinearGradient(0,r,0,r-drift);
+      dg2.addColorStop(0,'rgba(82,66,46,.32)'); dg2.addColorStop(1,'rgba(82,66,46,0)');
+      c.fillStyle=dg2; c.fillRect(-r,r-drift,w,drift);
+      const dg3=c.createLinearGradient(-r,0,-r+drift,0);
+      dg3.addColorStop(0,'rgba(82,66,46,.3)'); dg3.addColorStop(1,'rgba(82,66,46,0)');
+      c.fillStyle=dg3; c.fillRect(-r,-r,drift,w);
+      const dg1=c.createLinearGradient(r,0,r-drift,0);
+      dg1.addColorStop(0,'rgba(82,66,46,.3)'); dg1.addColorStop(1,'rgba(82,66,46,0)');
+      c.fillStyle=dg1; c.fillRect(r-drift,-r,drift,w);
+      // Fine matte dust & boot-scuff speckles (restrained, zero harsh noise).
+      const dots=min(750,round(w*w*.022));
+      for(let i=0;i<dots;i++) {
+        const dx=-r+rn()*w, dy=-r+rn()*w, s=.22+rn()*.45;
+        c.fillStyle=i%3?'rgba(42,30,18,.18)':'rgba(178,156,124,.14)';
+        c.fillRect(dx,dy,s,s*.75);
+      }
+    } else if(d===1) {
+      // Tier-1 Concrete T-Walls: flat matte staggered precast stone/concrete pavers.
+      c.fillStyle='#3d3b36';
+      c.fillRect(-r,-r,w,w);
+      const rh=7.5, seam=.32;
+      let row=0;
+      for(let y=-r;y<r;y+=rh,row++) {
+        const sh=min(rh,r-y)-seam;
+        if(sh<=.1) continue;
+        let x=-r-((row*6.4+rn()*5)%11);
+        while(x<r) {
+          const sw=9.5+rn()*5.5, x0=max(-r,x), x1=min(r,x+sw-seam), bw=x1-x0;
+          if(bw>.2) {
+            c.fillStyle=tone('#75736a',(rn()-.5)*.11);
+            c.fillRect(x0,y+seam*.5,bw,sh);
+            // Subtle flat top-left dry lip (no pillow gradient).
+            c.fillStyle='rgba(235,230,214,.09)';
+            c.fillRect(x0,y+seam*.5,bw,.26);
+            c.fillRect(x0,y+seam*.5,.26,sh);
+            if(rn()<.14 && bw>5) {
+              c.strokeStyle='rgba(30,28,24,.28)'; c.lineWidth=.22;
+              c.beginPath(); c.moveTo(x0+bw*.25,y+seam); c.lineTo(x0+bw*.45,y+sh*.55); c.lineTo(x0+bw*.35,y+sh); c.stroke();
+            }
+          }
+          x+=sw;
+        }
+      }
+      const dots=min(900,round(w*w*.025));
+      for(let i=0;i<dots;i++) {
+        const dx=-r+rn()*w, dy=-r+rn()*w, s=.26+rn()*.48;
+        c.fillStyle=i%4?'rgba(28,26,22,.16)':'rgba(215,212,198,.11)';
+        c.fillRect(dx,dy,s,s*.8);
+      }
     } else {
-      const n=t===1?6:3;
-      for(let i=0;i<n;i++) for(let j=0;j<n;j++) {
-        const w=52/n,x=i*w-26,y=j*w-26;
-        panel(x,y,w,w,tone(col,rnd()*.108-.055),t===1?.36:1,.24);
-        if(t>=2) {
-          for(const v of [y+.87,y+w-.87]) bolts(x+.87,v,x+w-.87,v,2,.19);
-          if(t>=4) {
-            groove([x+2,y+1.78,x+w-3,y+1.78,x+w-1.53,y+3],.2);
-            box(x+w-6.54,y+1.61,3.11,.31,t>=5?'#9df2ff84':'#ffd67571');
+      // Tier-2..6: flat engineered concrete / tactical composite courtyard deck plates.
+      const baseCol=['','',' #6d7371','#777870','#636d6d','#4f6270','#435467'][d].trim();
+      const seamCol=d>=5?'rgba(16,26,38,.58)':'rgba(22,26,28,.48)';
+      const hiCol=d>=5?'rgba(160,218,245,.08)':'rgba(235,242,240,.08)';
+      c.fillStyle=tone(baseCol,-.22);
+      c.fillRect(-r,-r,w,w);
+      const sl=16, seam=.38;
+      // Center slab grid cleanly around (0,0) so tactical markings align symmetrically.
+      const i0=floor(-r/sl), i1=ceil(r/sl);
+      for(let iy=i0;iy<i1;iy++) for(let ix=i0;ix<i1;ix++) {
+        const x0=max(-r,ix*sl+seam*.5), y0=max(-r,iy*sl+seam*.5);
+        const x1=min(r,(ix+1)*sl-seam*.5), y1=min(r,(iy+1)*sl-seam*.5);
+        const sw=x1-x0, sh=y1-y0;
+        if(sw<=.2||sh<=.2) continue;
+        // 100% flat per-slab tone (zero diagonal pillow gradient).
+        c.fillStyle=tone(baseCol,(rn()-.5)*.075);
+        c.fillRect(x0,y0,sw,sh);
+        // Thin flat crisp top/left micro-edge highlight.
+        c.fillStyle=hiCol;
+        c.fillRect(x0,y0,sw,.28);
+        c.fillRect(x0,y0,.28,sh);
+        // Subtle corner tie-down bolts on full slabs.
+        if(sw>10 && sh>10) {
+          c.fillStyle='rgba(16,22,28,.45)';
+          const bo=1.1;
+          c.fillRect(x0+bo,y0+bo,.38,.38); c.fillRect(x1-bo-.38,y0+bo,.38,.38);
+          c.fillRect(x0+bo,y1-bo-.38,.38,.38); c.fillRect(x1-bo-.38,y1-bo-.38,.38,.38);
+          if(d>=4 && ((ix+iy)&1)===0) {
+            c.fillStyle=d>=5?'rgba(110,235,255,.22)':'rgba(245,205,98,.18)';
+            c.fillRect(x1-5.2,y0+1.15,3.4,.32);
           }
         }
       }
+      // Subtle matte weathering stains & fine surface grit.
+      const stains=min(28,max(8,round(w*w/1100)));
+      for(let i=0;i<stains;i++) {
+        const sx=-r+rn()*w, sy=-r+rn()*w, sr=2.2+rn()*5.5;
+        const sg=c.createRadialGradient(sx,sy,0,sx,sy,sr);
+        sg.addColorStop(0,'rgba(18,20,22,.15)'); sg.addColorStop(1,'rgba(18,20,22,0)');
+        c.fillStyle=sg; c.beginPath(); c.arc(sx,sy,sr,0,TAU); c.fill();
+      }
+      const dots=min(950,round(w*w*.022));
+      for(let i=0;i<dots;i++) {
+        const dx=-r+rn()*w, dy=-r+rn()*w, s=.25+rn()*.45;
+        c.fillStyle=i%3?'rgba(14,18,22,.16)':'rgba(220,232,238,.09)';
+        c.fillRect(dx,dy,s,s*.8);
+      }
+      // Symmetrical recessed steel drainage grates in the courtyard quadrants.
+      if(r>=26) {
+        const gd=r*.52;
+        for(const gx of [-gd,gd]) for(const gy of [-gd,gd]) {
+          c.fillStyle='#2b3237'; c.fillRect(gx-3.8,gy-1.35,7.6,2.7);
+          c.fillStyle='#14191d'; c.fillRect(gx-3.3,gy-.95,6.6,1.9);
+          c.fillStyle='#6c767d';
+          for(let k=-2.8;k<=2.8;k+=.8) c.fillRect(gx+k-.16,gy-.88,.32,1.76);
+        }
+      }
+      // Subtle painted tactical perimeter zone line inside concrete/composite courtyard.
+      if(r>=32) {
+        const pr=r*.72;
+        c.strokeStyle=d>=5?'rgba(110,235,255,.22)':'rgba(224,186,74,.28)';
+        c.lineWidth=.65; c.setLineDash([4.5,3.5]);
+        c.strokeRect(-pr,-pr,pr*2,pr*2);
+        c.setLineDash([]);
+      }
+      // Crisp expansion seam reinforcement around edges.
+      c.strokeStyle=seamCol; c.lineWidth=.4; c.strokeRect(-r+.2,-r+.2,w-.4,w-.4);
     }
-    for(let i=0;i<13;i++) stain(-20+40*rnd(),-20+40*rnd(),1+5*rnd(),.6+2*rnd(),'#373532');
-    grit(-26,-26,52,52,1108,.42);
-    wear(-26,-26,52,52,280);
-    if(t>0) vent(-5.42,-1.33,10.84,2.66,18,alloy);
+    // Narrow, flat inner wall-contact ambient occlusion (grounds walls cleanly without bowing).
+    const ao=min(4.5,r*.14);
+    const a0=c.createLinearGradient(0,-r,0,-r+ao); a0.addColorStop(0,'rgba(10,8,6,.28)'); a0.addColorStop(1,'rgba(10,8,6,0)');
+    c.fillStyle=a0; c.fillRect(-r,-r,w,ao);
+    const a2=c.createLinearGradient(0,r,0,r-ao); a2.addColorStop(0,'rgba(10,8,6,.28)'); a2.addColorStop(1,'rgba(10,8,6,0)');
+    c.fillStyle=a2; c.fillRect(-r,r-ao,w,ao);
+    const a3=c.createLinearGradient(-r,0,-r+ao,0); a3.addColorStop(0,'rgba(10,8,6,.28)'); a3.addColorStop(1,'rgba(10,8,6,0)');
+    c.fillStyle=a3; c.fillRect(-r,-r,ao,w);
+    const a1=c.createLinearGradient(r,0,r-ao,0); a1.addColorStop(0,'rgba(10,8,6,.28)'); a1.addColorStop(1,'rgba(10,8,6,0)');
+    c.fillStyle=a1; c.fillRect(r-ao,-r,ao,w);
+    c.restore();
   }
   function paintDais(t) {
     const col=masonry[t],trim=t>=5?cyan:yellow;
@@ -1505,7 +1699,7 @@
     for(let i=0;i<15;i++) box(rnd()*24-12,rnd()*6-3,.47,.23,orange);
   }
   const architecture=sequence(7,t=>({
-    deck:slab(52,52,()=>deckTile(t)),dais:slab(35,35,()=>paintDais(t)),
+    dais:slab(35,35,()=>paintDais(t)),
     wall:part(26.6,14,()=>wallTile(t),13.3,7.61),corner:part(21,21,()=>bastion(t)),
     gate:slab(37,15,()=>gate(t))
   }));
@@ -1544,14 +1738,14 @@
   }
   function fortStatic(c,ph,T,d,out,up) {
     const f=architecture[d], wireR=ph+T/2+out;
-    const r=ph-T*.31, nDeck=max(1,round(r/26));
+    const r=ph-T*.31;
     const supK=min(1,ph/59), daisK=min(1,r/17);
-    tiled(c,f.deck,-r,-r,r*2,r*2,nDeck,nDeck);
-    if(ph>=40) {
+    paintCourtyardFloor(c,r,d);
+    if(ph>=40 && d>=2) {
       put(c,taxiMark,0,-r*.77,supK);
       put(c,taxiMark,0,r*.8,supK);
     }
-    if(ph>=60) {
+    if(ph>=60 && d>=2) {
       const a0=c.globalAlpha; c.globalAlpha=a0*.73;
       put(c,markH,ph*.46,ph*.56); c.globalAlpha=a0;
     }

@@ -457,20 +457,24 @@
     const w = clamp(ph * 0.23, 18, 34);
     const h = clamp(ph * 0.17, 14, 25);
     const colR = Math.hypot(w * 0.5, h * 0.5) + 3;
-    const fx = ph < 75 ? 0.42 : 0.28;
-    const fy = ph < 75 ? 0.34 : 0.26;
+    const wt = (_api.wallThick ? _api.wallThick() : 6);
+    const maxCoordX = Math.max(18, ph - wt - w * 0.5 - 5);
+    const maxCoordY = Math.max(18, ph - wt - h * 0.5 - 5);
+    const bx = Math.min(ph * 0.66, maxCoordX);
+    const by = Math.min(ph * 0.66, maxCoordY);
 
     const wasMed = _medBay.built;
     const wasEng = _engBay.built;
 
+    // Med Bay: Bottom-Left interior corner, door facing NORTH inward toward courtyard
     _medBay.built = !!wantMed;
-    _medBay.x = -ph * fx;
-    _medBay.y = -ph * fy;
+    _medBay.x = -bx;
+    _medBay.y = by;
     _medBay.w = w;
     _medBay.h = h;
     _medBay.r = colR;
     _medBay.doorX = _medBay.x;
-    _medBay.doorY = _medBay.y + h * 0.5 + 4;
+    _medBay.doorY = _medBay.y - h * 0.5 - 4;
 
     if (wantMed && !wasMed && !_medBay.destroyed) {
       const mx = getStructHp('medbay');
@@ -479,14 +483,15 @@
       _medBay.warned50 = false;
     }
 
+    // Engineering Bay: Bottom-Right interior corner, door facing NORTH inward toward courtyard
     _engBay.built = !!wantEng;
-    _engBay.x = ph * fx;
-    _engBay.y = -ph * fy;
+    _engBay.x = bx;
+    _engBay.y = by;
     _engBay.w = w;
     _engBay.h = h;
     _engBay.r = colR;
     _engBay.doorX = _engBay.x;
-    _engBay.doorY = _engBay.y + h * 0.5 + 4;
+    _engBay.doorY = _engBay.y - h * 0.5 - 4;
 
     if (wantEng && !wasEng && !_engBay.destroyed) {
       const mx = getStructHp('engbay');
@@ -509,8 +514,8 @@
       idx,
       state: 'idle',         // 'idle' | 'to_patient' | 'pickup' | 'to_bay' | 'to_home'
       x: _medBay.doorX,
-      y: _medBay.doorY,
-      ang: Math.PI / 2,
+      y: _medBay.doorY + 2,
+      ang: -Math.PI / 2,
       vx: 0,
       vy: 0,
       stridePhase: idx * 1.3,
@@ -527,8 +532,8 @@
       idx,
       state: 'idle',         // 'idle' | 'to_target' | 'welding' | 'to_bay'
       x: _engBay.doorX,
-      y: _engBay.doorY,
-      ang: Math.PI / 2,
+      y: _engBay.doorY + 2,
+      ang: -Math.PI / 2,
       vx: 0,
       vy: 0,
       stridePhase: idx * 1.7,
@@ -773,7 +778,7 @@
 
     if (fromMedBay && _medBay.built && !_medBay.destroyed) {
       s.x = _medBay.doorX + (Math.random() - 0.5) * 6;
-      s.y = _medBay.doorY + 2;
+      s.y = _medBay.doorY - 2;
       _medBay.doorOpen = Math.max(_medBay.doorOpen, 0.9);
       pushOnlineRing(s.x, s.y, 9, 0.65, '120,255,165');
       safeFloat(s.x, s.y - 12, 'RECOVERED', '#8ef5a8', 10);
@@ -930,7 +935,8 @@
 
         if (m.state === 'idle') {
           m.x = _medBay.doorX;
-          m.y = _medBay.doorY - 2;
+          m.y = _medBay.doorY + 2;
+          m.ang = -Math.PI / 2;
           m.moving = false;
           // Find nearest unassigned downed squad soldier
           let best = null;
@@ -1126,7 +1132,8 @@
 
         if (e.state === 'idle') {
           e.x = _engBay.doorX;
-          e.y = _engBay.doorY - 2;
+          e.y = _engBay.doorY + 2;
+          e.ang = -Math.PI / 2;
           e.moving = false;
           const pick = pickRepairTarget(equip, _engBay.doorX, _engBay.doorY);
           if (pick) {
@@ -1825,11 +1832,12 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
       z.stroke();
     } else {
       z.fillStyle = 'rgba(0,0,0,0.42)';
-      z.fillRect(-hw + 1.8, -hh + 2.2, b.w + 1.2, b.h + 2.4);
+      z.fillRect(-hw + 1.8, -hh + 1.4, b.w + 1.2, b.h + 2.4);
+      // Concrete apron pad extending NORTH toward courtyard doorway
       z.fillStyle = '#6a706b';
-      z.fillRect(-hw - 2, -hh - 1.5, b.w + 4, b.h + 4.5);
+      z.fillRect(-hw - 2, -hh - 3.0, b.w + 4, b.h + 4.5);
       z.strokeStyle = '#2e3430'; z.lineWidth = 0.7;
-      z.strokeRect(-hw - 2, -hh - 1.5, b.w + 4, b.h + 4.5);
+      z.strokeRect(-hw - 2, -hh - 3.0, b.w + 4, b.h + 4.5);
 
       const roofGrad = z.createLinearGradient(-hw, -hh, hw, hh);
       roofGrad.addColorStop(0, '#cfd6cf');
@@ -1852,20 +1860,20 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
       z.fillRect(-hw + 1.2, hh - 2.8, 1.6, 1.6);
       z.fillRect(hw - 2.8, hh - 2.8, 1.6, 1.6);
 
-      // Static HVAC housing (blades animated live on top)
-      const fx = -hw + 4.4, fy = -hh + 4.4;
+      // Static HVAC housing on SW roof corner (clear of North doorway; blades animated live on top)
+      const fx = -hw + 4.4, fy = hh - 4.4;
       z.fillStyle = '#535b57'; z.fillRect(fx - 2.6, fy - 2.6, 5.2, 5.2);
       z.strokeStyle = '#2d3330'; z.lineWidth = 0.45; z.strokeRect(fx - 2.6, fy - 2.6, 5.2, 5.2);
       z.fillStyle = '#202624'; z.beginPath(); z.arc(fx, fy, 1.9, 0, TAU); z.fill();
 
-      // Crisp Red Cross Helipad emblem
+      // Crisp Red Cross Helipad emblem (centered slightly south of North doorway)
       const cr = Math.min(hw, hh) * 0.62;
-      z.fillStyle = '#f5f8f5'; z.beginPath(); z.arc(0.5, -0.5, cr, 0, TAU); z.fill();
+      z.fillStyle = '#f5f8f5'; z.beginPath(); z.arc(0.5, 0.8, cr, 0, TAU); z.fill();
       z.strokeStyle = '#c83030'; z.lineWidth = 0.95; z.stroke();
       const cw = cr * 0.44, cl = cr * 1.32;
       z.fillStyle = '#e02828';
-      z.fillRect(0.5 - cl * 0.5, -0.5 - cw * 0.5, cl, cw);
-      z.fillRect(0.5 - cw * 0.5, -0.5 - cl * 0.5, cw, cl);
+      z.fillRect(0.5 - cl * 0.5, 0.8 - cw * 0.5, cl, cw);
+      z.fillRect(0.5 - cw * 0.5, 0.8 - cl * 0.5, cw, cl);
     }
     z.restore();
     _medBaySpr = { c: off.c, w: wi, h: hi, dd, dw: cw / ppu, dh: ch / ppu };
@@ -1894,20 +1902,21 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
       z.fillStyle = 'rgba(216,154,48,0.38)'; z.beginPath(); z.arc(0, 0, 4.2, 0, TAU); z.fill();
     } else {
       z.fillStyle = 'rgba(0,0,0,0.44)';
-      z.fillRect(-hw + 1.8, -hh + 2.2, b.w + 1.2, b.h + 2.6);
+      z.fillRect(-hw + 1.8, -hh + 1.4, b.w + 1.2, b.h + 2.6);
+      // Industrial concrete pad extending NORTH toward courtyard doorway
       z.fillStyle = '#5a5c56';
-      z.fillRect(-hw - 2, -hh - 1.5, b.w + 4, b.h + 4.8);
+      z.fillRect(-hw - 2, -hh - 3.3, b.w + 4, b.h + 4.8);
       z.strokeStyle = '#282a26'; z.lineWidth = 0.7;
-      z.strokeRect(-hw - 2, -hh - 1.5, b.w + 4, b.h + 4.8);
+      z.strokeRect(-hw - 2, -hh - 3.3, b.w + 4, b.h + 4.8);
 
-      // Yellow-black hazard chevron apron strip (baked once!)
+      // Yellow-black hazard chevron apron strip in front of NORTH doors (baked once!)
       z.save();
-      z.beginPath(); z.rect(-hw + 2, hh + 0.8, b.w - 4, 2.2); z.clip();
+      z.beginPath(); z.rect(-hw + 2, -hh - 3.0, b.w - 4, 2.2); z.clip();
       for (let sx = -hw - 4; sx < hw + 6; sx += 3.2) {
         z.fillStyle = ((Math.round(sx) & 1) === 0) ? '#e8b028' : '#1d1d1a';
         z.beginPath();
-        z.moveTo(sx, hh + 0.8); z.lineTo(sx + 1.8, hh + 0.8);
-        z.lineTo(sx + 0.4, hh + 3.2); z.lineTo(sx - 1.4, hh + 3.2);
+        z.moveTo(sx, -hh - 3.0); z.lineTo(sx + 1.8, -hh - 3.0);
+        z.lineTo(sx + 0.4, -hh - 0.6); z.lineTo(sx - 1.4, -hh - 0.6);
         z.closePath(); z.fill();
       }
       z.restore();
@@ -1927,26 +1936,26 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
       z.fillStyle = '#868e84'; z.fillRect(-hw, -1.1, b.w, 2.2);
       z.strokeStyle = '#262a26'; z.lineWidth = 0.8; z.strokeRect(-hw, -hh, b.w, b.h);
 
-      // Twin exhaust stacks
+      // Twin exhaust stacks on SE roof edge (clear of North doorway)
       z.fillStyle = '#303430';
-      z.beginPath(); z.arc(-hw + 3.8, -hh + 3.6, 1.7, 0, TAU); z.fill();
-      z.beginPath(); z.arc(-hw + 3.8, -hh + 8.0, 1.4, 0, TAU); z.fill();
+      z.beginPath(); z.arc(hw - 3.8, hh - 3.6, 1.7, 0, TAU); z.fill();
+      z.beginPath(); z.arc(hw - 3.8, hh - 8.0, 1.4, 0, TAU); z.fill();
       z.strokeStyle = '#90968d'; z.lineWidth = 0.5;
-      z.beginPath(); z.arc(-hw + 3.8, -hh + 3.6, 1.7, 0, TAU); z.stroke();
+      z.beginPath(); z.arc(hw - 3.8, hh - 3.6, 1.7, 0, TAU); z.stroke();
 
-      // Crisp Amber Gear + Steel Wrench emblem (baked once!)
+      // Crisp Amber Gear + Steel Wrench emblem (baked once, slightly south of North doorway)
       const gr = Math.min(hw, hh) * 0.58;
-      z.fillStyle = '#222521'; z.beginPath(); z.arc(0.5, -0.4, gr + 1.0, 0, TAU); z.fill();
+      z.fillStyle = '#222521'; z.beginPath(); z.arc(-0.5, 0.8, gr + 1.0, 0, TAU); z.fill();
       z.fillStyle = '#efb434';
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * TAU;
-        z.save(); z.translate(0.5, -0.4); z.rotate(a);
+        z.save(); z.translate(-0.5, 0.8); z.rotate(a);
         z.fillRect(gr * 0.62, -1.0, gr * 0.42, 2.0);
         z.restore();
       }
-      z.beginPath(); z.arc(0.5, -0.4, gr * 0.72, 0, TAU); z.fill();
-      z.fillStyle = '#262924'; z.beginPath(); z.arc(0.5, -0.4, gr * 0.34, 0, TAU); z.fill();
-      z.save(); z.translate(0.5, -0.4); z.rotate(-Math.PI / 4);
+      z.beginPath(); z.arc(-0.5, 0.8, gr * 0.72, 0, TAU); z.fill();
+      z.fillStyle = '#262924'; z.beginPath(); z.arc(-0.5, 0.8, gr * 0.34, 0, TAU); z.fill();
+      z.save(); z.translate(-0.5, 0.8); z.rotate(-Math.PI / 4);
       z.fillStyle = '#f2f6ee'; z.fillRect(-gr * 0.72, -0.85, gr * 1.44, 1.7);
       z.restore();
     }
@@ -1980,9 +1989,9 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
       ctx.fillRect(-hw, -hh, b.w, b.h);
     }
 
-    // Live animated HVAC blades
+    // Live animated HVAC blades (SW roof corner)
     const fx = -hw + 4.4;
-    const fy = -hh + 4.4;
+    const fy = hh - 4.4;
     ctx.strokeStyle = '#9aa6a0';
     ctx.lineWidth = 0.7;
     const c0 = Math.cos(b.fanPhase) * 1.6, s0 = Math.sin(b.fanPhase) * 1.6;
@@ -1991,10 +2000,10 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
     ctx.moveTo(fx + s0, fy - c0); ctx.lineTo(fx - s0, fy + c0);
     ctx.stroke();
 
-    // Live animated sliding triage bay doors on South facade
+    // Live animated sliding triage bay doors on NORTH facade (facing courtyard!)
     const dw = b.w * 0.44;
     const dh = 3.2;
-    const dy = hh - 0.6;
+    const dy = -hh - 2.6;
     const slide = b.doorOpen * (dw * 0.44);
     ctx.fillStyle = b.doorOpen > 0.08 ? '#aef5ff' : '#263235';
     ctx.fillRect(-dw * 0.5, dy, dw, dh);
@@ -2050,10 +2059,10 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
       ctx.fillRect(-hw, -hh, b.w, b.h);
     }
 
-    // Live animated sliding welding bay doors on South facade
+    // Live animated sliding welding bay doors on NORTH facade (facing courtyard!)
     const dw = b.w * 0.46;
     const dh = 3.2;
-    const dy = hh - 0.6;
+    const dy = -hh - 2.6;
     const slide = b.doorOpen * (dw * 0.44);
     ctx.fillStyle = b.doorOpen > 0.08 ? '#ffd275' : '#26241f';
     ctx.fillRect(-dw * 0.5, dy, dw, dh);
@@ -2373,18 +2382,18 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
         const pulse = treating > 0 ? (0.55 + 0.45 * Math.sin(t * 9)) : (0.18 + 0.12 * Math.sin(t * 3));
         ctx.fillStyle = `rgba(255,75,75,${(pulse * 0.35).toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(b.x + 0.5, b.y - 0.5, Math.min(b.w, b.h) * 0.48, 0, TAU);
+        ctx.arc(b.x + 0.5, b.y + 0.8, Math.min(b.w, b.h) * 0.48, 0, TAU);
         ctx.fill();
 
-        // Bay HP bar if damaged
+        // Bay HP bar if damaged (clear of North doorway)
         if (b.maxHp > 0 && b.hp < b.maxHp * 0.995) {
           const frac = b.hp / b.maxHp;
-          drawMiniBar(ctx, b.x, b.y - b.h * 0.5 - 5.5, b.w * 0.95, 2.6, frac, frac < 0.35 ? '#ff5447' : frac < 0.65 ? '#ffbe4a' : '#7ae88c');
+          drawMiniBar(ctx, b.x, b.y - b.h * 0.5 - 8.2, b.w * 0.95, 2.6, frac, frac < 0.35 ? '#ff5447' : frac < 0.65 ? '#ffbe4a' : '#7ae88c');
         }
 
         // Triage healing progress bar when treating wounded soldiers
         if (treating > 0) {
-          const barY = b.y - b.h * 0.5 - (b.hp < b.maxHp * 0.995 ? 10 : 6);
+          const barY = b.y - b.h * 0.5 - (b.hp < b.maxHp * 0.995 ? 12.8 : 8.5);
           drawMiniBar(ctx, b.x, barY, b.w * 0.95, 3.0, bestHealProg, '#5bf2a8');
           ctx.font = `800 ${Math.max(7, Math.min(10, 8.5 * invSc)).toFixed(1)}px Oxanium,sans-serif`;
           ctx.textAlign = 'center';
@@ -2395,7 +2404,7 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
         ctx.font = `800 ${Math.max(6.5, Math.min(9.5, 7.5 * invSc)).toFixed(1)}px Oxanium,sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(255,115,100,0.88)';
-        ctx.fillText('MED LOST', b.x, b.y - b.h * 0.5 - 3);
+        ctx.fillText('MED LOST', b.x, b.y - b.h * 0.5 - 4);
       }
     }
 
@@ -2412,18 +2421,18 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
           const pulse = 0.5 + 0.5 * Math.sin(t * 10);
           ctx.fillStyle = `rgba(255,190,65,${(0.16 + 0.22 * pulse).toFixed(2)})`;
           ctx.beginPath();
-          ctx.arc(b.x + 0.5, b.y - 0.4, Math.min(b.w, b.h) * 0.48, 0, TAU);
+          ctx.arc(b.x - 0.5, b.y + 0.8, Math.min(b.w, b.h) * 0.48, 0, TAU);
           ctx.fill();
         }
         if (b.maxHp > 0 && b.hp < b.maxHp * 0.995) {
           const frac = b.hp / b.maxHp;
-          drawMiniBar(ctx, b.x, b.y - b.h * 0.5 - 5.5, b.w * 0.95, 2.6, frac, frac < 0.35 ? '#ff5447' : frac < 0.65 ? '#ffbe4a' : '#7ae88c');
+          drawMiniBar(ctx, b.x, b.y - b.h * 0.5 - 8.2, b.w * 0.95, 2.6, frac, frac < 0.35 ? '#ff5447' : frac < 0.65 ? '#ffbe4a' : '#7ae88c');
         }
       } else {
         ctx.font = `800 ${Math.max(6.5, Math.min(9.5, 7.5 * invSc)).toFixed(1)}px Oxanium,sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(255,165,85,0.88)';
-        ctx.fillText('ENG LOST', b.x, b.y - b.h * 0.5 - 3);
+        ctx.fillText('ENG LOST', b.x, b.y - b.h * 0.5 - 4);
       }
     }
 

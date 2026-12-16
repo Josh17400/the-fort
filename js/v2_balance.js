@@ -596,10 +596,10 @@
     if (helis.length > 2 && Array.isArray(G.pads)) {
       const H = api.laneHalf(L('apc') ? 2 : L('tank') ? 1 : 0);
       const interiorSlots = [
-        [0.46, 0.56],
-        [-0.14, 0.56],
-        [-0.58, -0.14],
-        [0.44, -0.22]
+        [0.28, 0.34],
+        [-0.28, 0.34],
+        [-0.30, -0.34],
+        [0.30, -0.34]
       ];
       G.pads.length = 0;
       for (let i = 0; i < helis.length; i++) {
