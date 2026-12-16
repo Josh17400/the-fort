@@ -51,6 +51,9 @@
     mlaunch: 'MISSILE LAUNCHER',
     tesla: 'POINT DEFENSE'
   });
+  // Era kit palettes matching v2_models_infantry.js (eraColors / coveredHelm / poweredHelm)
+  const _KIT_BODY = ['#6d6f4b', '#5b7132', '#77744c', '#44533a', '#3b3f44', '#23262a'];
+  const _KIT_HELM = ['#687048', '#6b8040', '#807853', '#506342', '#3a4149', '#252a30'];
 
   // ==================== MODULE STATE ====================
   const MAX_WELD_SPARKS = 64;
@@ -2097,56 +2100,72 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
 
   // ==================== VISUAL RENDERING: DOWNED SOLDIERS, MEDICS & ENGINEERS ====================
   function drawDownedSoldier(ctx, s, t) {
+    // Prefer AAA prone friendly sprite from v2_models_infantry.js on Medium HQ / High AAA
+    let drewAAA = false;
+    if (V2.infantry && typeof V2.infantry.drawDownedFriendly === 'function' && _api && _api.isHQ && _api.isHQ()) {
+      drewAAA = !!V2.infantry.drawDownedFriendly(ctx, s, t);
+    }
+
     ctx.save();
     ctx.translate(s.x, s.y);
 
-    // Soft ground shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.36)';
-    ctx.beginPath();
-    ctx.ellipse(0.8, 1.4, 6.2, 3.6, s._downAng || 0, 0, TAU);
-    ctx.fill();
+    if (!drewAAA) {
+      // Fallback (Low preset or if v2_models_infantry.js is unavailable)
+      const kit = (_api && typeof _api.solKit === 'function') ? _api.solKit(s) : null;
+      const era = kit ? clamp(kit.e | 0, 0, 5) : 1;
+      const bodyCol = _KIT_BODY[era];
+      const helmCol = _KIT_HELM[era];
 
-    // Prone soldier torso & legs
-    ctx.save();
-    ctx.rotate(s._downAng || 0);
-    // Dropped rifle next to soldier
-    ctx.fillStyle = '#1b1d1a';
-    ctx.fillRect(-2.5, 4.2, 8.2, 1.1);
-    ctx.fillStyle = '#5c3f24';
-    ctx.fillRect(-4.2, 4.1, 2.2, 1.3);
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.36)';
+      ctx.beginPath();
+      ctx.ellipse(0.8, 1.4, 6.2, 3.6, s._downAng || 0, 0, TAU);
+      ctx.fill();
 
-    // Legs / boots
-    ctx.fillStyle = '#3c4b22';
-    ctx.fillRect(-5.8, -1.8, 4.2, 1.6);
-    ctx.fillRect(-5.4, 0.4, 4.0, 1.6);
-    // Torso
-    ctx.fillStyle = '#4e612c';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 3.8, 2.7, 0, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = '#1f2612';
-    ctx.lineWidth = 0.5;
-    ctx.stroke();
-    // White field bandage strip
-    ctx.fillStyle = '#f2f4ef';
-    ctx.fillRect(-0.8, -2.3, 1.5, 4.6);
-    // Tilted helmet
-    ctx.fillStyle = '#6c8044';
-    ctx.beginPath();
-    ctx.arc(3.6, -0.3, 2.4, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = '#1f2612';
-    ctx.lineWidth = 0.45;
-    ctx.stroke();
-    ctx.restore();
+      // Prone soldier torso & legs
+      ctx.save();
+      ctx.rotate(s._downAng || 0);
+      // Dropped rifle next to soldier
+      ctx.fillStyle = '#1b1d1a';
+      ctx.fillRect(-2.5, 4.2, 8.2, 1.1);
+      ctx.fillStyle = era >= 4 ? '#38414a' : '#5c3f24';
+      ctx.fillRect(-4.2, 4.1, 2.2, 1.3);
 
-    // Pulsing crimson triage ring
+      // Legs / boots
+      ctx.fillStyle = bodyCol;
+      ctx.fillRect(-5.8, -1.8, 4.2, 1.6);
+      ctx.fillRect(-5.4, 0.4, 4.0, 1.6);
+      // Torso
+      ctx.fillStyle = bodyCol;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 3.8, 2.7, 0, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = '#1f2612';
+      ctx.lineWidth = 0.5;
+      ctx.stroke();
+      // White field bandage strip
+      ctx.fillStyle = '#f2f4ef';
+      ctx.fillRect(-0.8, -2.3, 1.5, 4.6);
+      // Tilted helmet
+      ctx.fillStyle = helmCol;
+      ctx.beginPath();
+      ctx.arc(3.6, -0.3, 2.4, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = '#1f2612';
+      ctx.lineWidth = 0.45;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Pulsing crimson triage ring (always overlaid cleanly on top of AAA or fallback prone body)
     const pulse = 0.55 + 0.45 * Math.sin(t * 7 + s.x * 0.1);
-    ctx.strokeStyle = `rgba(255,72,72,${(0.45 + 0.45 * pulse).toFixed(2)})`;
+    ctx.globalAlpha = 0.45 + 0.45 * pulse;
+    ctx.strokeStyle = '#ff4848';
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.arc(0, 0, 8.2 + pulse * 1.8, 0, TAU);
     ctx.stroke();
+    ctx.globalAlpha = 1;
 
     // If no Med Bay, show slow self-recovery progress arc
     if (!_medBay.built || _medBay.destroyed) {
@@ -2169,8 +2188,13 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
     ctx.translate(m.x, m.y);
     ctx.rotate(m.ang);
 
-    // If carrying a patient on stretcher, draw the stretcher + wounded soldier clearly!
+    // If carrying a patient on stretcher, draw the stretcher + wounded soldier tinted to their solKit era!
     if (m.carrying) {
+      const kit = (_api && typeof _api.solKit === 'function') ? _api.solKit(m.carrying) : null;
+      const era = kit ? clamp(kit.e | 0, 0, 5) : 1;
+      const bodyCol = _KIT_BODY[era];
+      const helmCol = _KIT_HELM[era];
+
       ctx.save();
       ctx.translate(-5.8, 0);
       // Stretcher shadow
@@ -2183,17 +2207,24 @@ body.lefty #hud #v2SiloWrap{right:auto;left:calc(var(--safe-l,0px) + 14px)}
       // Canvas bed
       ctx.fillStyle = '#9aa188';
       ctx.fillRect(-5.2, -2.5, 10.6, 5.0);
-      // Patient body on stretcher
-      ctx.fillStyle = '#4e612c';
+      // Patient body on stretcher (matched to squad Infantry Kit era!)
+      ctx.fillStyle = bodyCol;
       ctx.fillRect(-4.2, -1.8, 7.2, 3.6);
       // White blanket/bandage
       ctx.fillStyle = '#eef2ee';
       ctx.fillRect(-1.8, -1.8, 3.4, 3.6);
-      // Patient helmet
-      ctx.fillStyle = '#6b7f44';
+      // Patient helmet (matched to squad Infantry Kit era + exo visor on T4/T5!)
+      ctx.fillStyle = helmCol;
       ctx.beginPath();
       ctx.arc(3.4, 0, 2.0, 0, TAU);
       ctx.fill();
+      ctx.strokeStyle = '#1b1f1c';
+      ctx.lineWidth = 0.4;
+      ctx.stroke();
+      if (era >= 4) {
+        ctx.fillStyle = era === 5 ? '#7ef0ff' : '#4ec4ff';
+        ctx.fillRect(4.3, -1.0, 0.9, 2.0);
+      }
       ctx.restore();
     }
 

@@ -830,13 +830,72 @@
       crest(x,0,1.27);
     }
   }
+  function paintDownedFriendly(m) {
+    const {main,w,e,mz}=m, pat=[1,1,4,5,3,3][e], advanced=e===5, exo=e>=4;
+    const col=tone(eraColors[e],main?0:-.1), rig=e===2?'#706843':e===3?'#3e4a34':exo?'#343940':'#606541';
+    const apex=w==='rail', heavy=w==='coil'||apex, legCol=tone(col,-.22);
+    const glove=exo?'#383e44':e?'#8f7957':'#bd8d65', bootCol=exo?'#1a1e24':'#25211a';
+    // Dropped era weapon resting beside the wounded soldier
+    at(-2.8,5.15,.16,()=>serviceWeapon(w,e,mz[0],mz[1]),.62);
+    // Sprawled legs & tactical boots extending aft (-X)
+    rod(-1.1,-1.55,-5.7,-2.25,1.08,legCol); rod(-1.1,1.45,-5.3,2.25,1.08,legCol);
+    if(exo) {
+      panel(-4.2,-2.55,1.75,1.25,'#454e58',.3,.1); panel(-3.9,1.25,1.75,1.25,'#454e58',.3,.1);
+      eye(-3.3,-1.95,.22,cold); eye(-3.0,1.88,.22,cold);
+    }
+    at(-6.35,-2.45,.22,()=>panel(-1.35,-.78,2.7,1.56,bootCol,.56,.12));
+    at(-5.95,2.4,-.24,()=>panel(-1.35,-.78,2.7,1.56,bootCol,.56,.12));
+    // Flung-out arms & gloved hands
+    arm(.7,-2.9,2.85,-5.15,1.02,col,pat,exo); arm(.15,2.9,-2.35,4.75,1.02,col,pat,exo);
+    hand(3.05,-5.25,glove,-1); hand(-2.55,4.85,glove,1);
+    // Prone torso + era plate carrier / exo armor
+    at(-.25,0,PI/2,()=>{
+      vest(col,3.05,4.15,pat,rig);
+      for(const d of [-1,1]) shoulder(exo?tone(col,.08):col,pat,d,main,exo,apex,heavy);
+    },.86);
+    // Crisp white field trauma bandage across the chest with small red cross
+    panel(-1.12,-3.05,2.05,6.1,'#f2f5ee',.32,.12);
+    groove([-.1,-2.8,-.1,2.8],.09);
+    cross(-.1,0,.72,crimson);
+    // Tilted era headgear at (+4.1, -0.22)
+    at(4.05,-.22,.16,()=>{
+      oval(.28,.22,3.4,3.3,'#060b0f78');
+      if(!e) cap('#687048');
+      else if(exo) poweredHelm(advanced,apex);
+      else {
+        coveredHelm(e===1?'#6b8040':e===2?'#807853':'#506342',pat,3.25,e===1);
+        panel(2.8,-.78,.9,1.56,'#1c2222',.2);
+        if(e===3) sides(()=>{ tube(3.15,.95,1.75,.52,'#222828'); eye(4.7,.95,.38,'#76efaa'); });
+      }
+      if(main) {
+        const x=exo?-.3:0;
+        oval(x,0,1.38,1.38,'#182122bc',gold,.11); crest(x,0,1.2);
+      }
+    },.82);
+  }
   function loadout(main,t,w=kitList[+main][t][1]) {
     const m={main,t,e:kitList[+main][t][0],w,mz:MUZ[w]||[main?15.8:14.8,.8]};
     m.art=part(32.4,15.4,()=>paintSoldier(m),12.21);
+    m.downed=part(22.4,16.4,()=>paintDownedFriendly(m),11.2,8.2);
     return m;
   }
   const armies=kitList.map((tiers,j)=>tiers.map((_,i)=>loadout(!!j,i)));
   const alternates=Object.fromEntries(Object.entries(support).map(([t,w])=>[w,loadout(false,+t,w)]));
+  function drawDownedFriendly(c,s,t) {
+    if(!active()||!s) return false;
+    const kit=api.solKit?.(s);
+    if(!kit) return false;
+    const main=!!(kit.main??s.main), list=armies[+main], ti=clamp(kit.t|0,0,list.length-1);
+    const w=s.sw||kit.w||(kit.alt&&support[ti]);
+    const m=(!main&&alternates[w])||list[ti];
+    const spr=sprite(m.downed);
+    const a=s._downAng||0;
+    local(c,s.x,s.y,a,1);
+    drop(c,spr,a,1,.44);
+    draw(c,spr);
+    c.restore();
+    return true;
+  }
   function soldier(c,s,m,t,kit=m) {
     const a=s.ang||0, age=t-(s.fl??-9), animated=!preview&&V.anim&&V.anim.enabled!==false;
     const br=sin(t*2.2+s.x*.37+s.y*.21), kick=age>=0?clamp(1-age/.12)**2:0;
@@ -1154,7 +1213,7 @@
   }
   const footmen=Object.fromEntries(Object.keys(uniforms).map(type=>[type,
     part(29,20,()=>paintEnemy(type),11.46)]));
-  const shield=part(6.7,17,()=>{
+  function paintShieldShell() {
     const outline=mirror([0,0,-.23,3.43,-1.64,6.93,.29,7.92,2.39,4.64,3.05,0]);
     plate(outline,'#415367',.29,3,32);
     sides(()=>{
@@ -1168,7 +1227,80 @@
     panel(.44,-2.84,1.94,5.68,'#202934',.39,.18);
     glass(1.54,0,.59,2.54,false,3,true);
     stencil(.69,5.34,'05',.85,white,.62);
-  },2.37);
+  }
+  const shield=part(6.7,17,paintShieldShell,2.37);
+
+  // AAA prone enemy corpses: exact matching armor, helmet, visor, cape, shield & dropped weapon.
+  function paintEnemyCorpse(type) {
+    const col=uniforms[type], heavy=type==='brute'||type==='shd', runner=type==='runner', off=type==='off';
+    const marks=type==='shooter', mech=type==='mech', pat=heavy||off?3:mech?5:2;
+    const sc=heavy?1.08:runner?.88:1, legCol=tone(col,-.24), bootCol='#221d17';
+    const glove=heavy||off?'#3d4147':mech?'#b28041':'#b8865d', r=heavy?1.32:runner?.86:1.06;
+    at(0,0,0,()=>{
+      // Dropped class weapon / equipment beside the fallen body
+      if(type==='shd') {
+        at(3.1,-6.1,1.18,paintShieldShell,.72);
+      } else if(type==='rpg'||type==='manpads') {
+        at(.4,-6.3,.28,()=>launcher(type==='manpads'),.7);
+      } else if(type==='bomber') {
+        at(2.8,-6.2,.44,()=>{ panel(-2.1,-2.2,4.2,4.4,'#8c8263',.35,.18); eye(0,0,.5,'#4a1414'); });
+      } else if(type==='mech') {
+        spanner(-.4,-6.4,.35,4.8);
+        at(-1.2,5.6,-.45,()=>{ panel(-2.1,-1.7,4.2,3.4,'#417652',.5,.15); cross(0,0,.95,'#f1f6e8'); });
+      } else if(type==='mortar') {
+        at(5.2,-5.6,.35,()=>{
+          dome(0,0,2.2,'#434941'); tube(-.4,0,4.6,.75,'#414b3e'); oval(4.1,0,.6,.75,black);
+        });
+        at(-3.8,5.8,-.22,()=>{ panel(-2.3,-1.4,4.6,2.8,'#495a30',.25,.15); });
+      } else {
+        at(1.3,-6.3,.32,()=>enemyGun(type),.74);
+      }
+      // Sprawled legs & boots extending forward (+X)
+      rod(.8,-1.55,6.25,-3.1,1.18,legCol); rod(.8,1.5,5.9,2.25,1.18,legCol);
+      at(7.05,-3.3,.28,()=>panel(-1.35,-.82,2.7,1.64,bootCol,.56,.12));
+      at(6.65,2.45,-.22,()=>panel(-1.35,-.82,2.7,1.64,bootCol,.56,.12));
+      // Officer crimson mantle or shooter ghillie drape beneath torso
+      if(off) at(-2.4,0,.08,mantle,.86);
+      else if(marks) {
+        oval(-1.2,0,4.4,4.9,'#484a33',black,.15);
+        leaves(-1.2,0,4.1,4.6,30,1.75);
+      }
+      // Flung-out arms & hands
+      arm(-2.6,-2.9,-.7,-6.5,r,col,pat,heavy); arm(-2.6,2.9,-5.7,5.7,r,col,pat,heavy);
+      hand(-.55,-6.7,glove,-1); hand(-5.95,5.95,glove,1);
+      // Fallen torso rotated horizontally with exact class rig & armor
+      at(-.5,0,PI/2,()=>{
+        vest(col,heavy?3.7:runner?2.85:3.25,heavy?4.7:runner?3.75:4.25,pat,
+          heavy?'#3a4148':mech?'#45583e':'#5a482e');
+        if(heavy) juggernaut(type==='shd');
+        else if(type==='bomber') {
+          for(let i=-1;i<=1;i++) tube(-1.6,i*1.15,2.4,.44,'#8f8560');
+        }
+      },.92);
+      if(!off) armband(-2.1,-3.85,runner?.82:.92);
+      // Exact matching headgear knocked back at (-6.05, 0.35)
+      at(-6.05,.35,PI-.24,()=>{
+        oval(.28,.22,3.1,3.1,'#06080872');
+        if(off) cap('#393541',true);
+        else if(heavy) altyn(type==='shd');
+        else if(runner) shemagh();
+        else if(marks) { dome(0,0,2.95,'#565531'); leaves(-.07,0,2.15,2.45,18,1.0); }
+        else if(mech) { coveredHelm('#6a8054',0,2.75,false); arc(.28,0,2.35,0,TAU,'#edf0dd',.46); cross(.28,0,1.55,'#f7f6ef'); }
+        else if(type==='grunt') cap('#796445');
+        else {
+          coveredHelm(type==='rpg'?'#96784f':'#59623b',pat,2.72,type==='rpg');
+          if(type==='bomber') {
+            panel(.98,-1.95,1.65,3.9,'#282925',.48);
+            for(const d of [-1,1]) glass(2.05,d*.9,.48,.75,true);
+          }
+        }
+      },.9);
+      // Subtle dark battle-dust/soot shading so fallen bodies read grounded
+      oval(-1.2,0,5.2,3.6,'rgba(8,10,12,.18)');
+    },sc);
+  }
+  const enemyCorpses=Object.fromEntries(Object.keys(uniforms).map(type=>[type,
+    part(26,20,()=>paintEnemyCorpse(type),13,10)]));
   // Each impact grows from a fixed point on the curved shield. All three
   // fracture patterns share the same lifetime, regardless of the hit ratio.
   const impactSites=[[1.27,-1.13],[.79,3.36],[.29,-5.36]];
@@ -1464,6 +1596,81 @@
     if(e.robo) walker(c,e,x,y,a,k,now(),p);
     else enemy(c,e,type,x,y,a,k,now(),p);
     c.restore(); return true;
+  }
+
+  // AAA collapsed charred quadruped walker wrecks + infantry corpse renderer.
+  const walkerWrecks=new Map();
+  function walkerWreckPart(heavy,role) {
+    const key=(heavy?'H':'L')+role;
+    let p=walkerWrecks.get(key);
+    if(p) return p;
+    const S=heavy?1.55:1;
+    p=part(heavy?44:28,heavy?34:23,()=>{
+      // Splayed collapsed spider legs folded flat on the ground
+      at(0,0,0,()=>{
+        for(let idx=0;idx<4;++idx) {
+          const i=idx<2?-1:1, j=idx%2?1:-1;
+          const hx=i*3.4, hy=j*2.7;
+          const kx=hx+i*(2.1+(idx===1?.8:-.3)), ky=j*(6.9+(idx===2?.9:-.5));
+          const fx=i*(7.4+(idx===0?-1.1:.6)), fy=j*(5.4+(idx===3?1.2:-.7));
+          rod(hx,hy,kx,ky,.95,'#353c43');
+          rod(kx,ky,fx,fy,.72,'#282e34');
+          dome(kx,ky,.95,'#3e464e');
+          at(fx,fy,i<0?PI+.25:-.2,()=>dome(0,0,.85,'#252a2f'));
+        }
+        // Main armored carapace (matching live chassis)
+        plate(mirror([-6.11,0,-6.01,2.04,-4.62,3.61,4.26,3.61,6.12,2.11,6.29,0]),'#384048',.28,3,22);
+        panel(-5.71,-2.71,2.1,5.42,'#1e2328',.48,.16); vent(-5.44,-1.99,1.78,3.98,5);
+        plate(mirror([-3.91,0,-3.91,2.14,-2.21,2.92,2.38,2.88,4.76,1.43,5.04,0]),'#59503d',.24,2,24);
+        sides(()=>line([-3.21,.78,-3.21,3.46],'#6e1b20',.72));
+        // Dead cracked black optical sensor eye (power off)
+        plate(mirror([4.79,0,5.12,1.67,6.49,1.84,8.54,1.02,8.81,0]),'#262d34',.2);
+        oval(7.61,0,.78,.78,'#0a0c0e','#404850',.12);
+      },S);
+      // Knocked-askew role weapon mount
+      at(-.6,.4,.22,()=>paintMount(role));
+      // Charred soot & battle scorch overlay
+      ink.save(); ink.globalCompositeOperation='source-atop';
+      box(-26,-20,52,40,'rgba(12,11,10,.56)');
+      wear(-14*S,-10*S,28*S,20*S,48);
+      ink.restore();
+    },heavy?18:11.5,heavy?17:11.5,heavy);
+    walkerWrecks.set(key,p);
+    return p;
+  }
+  function drawCorpseCustom(c,t,life,fade,px,ctx) {
+    if(!active()||!c) return false;
+    if((c.veh||c.boss)&&!c.robo) return false;
+    if(c.robo) {
+      const heavy=c.robo===2, role=(c.wp&&ROBO_MZ[c.wp])?c.wp:(ROBO_ROLE[c.type]||(heavy?'cannon':'rifle'));
+      const k=(c.r||6)/6*(heavy?.82:1);
+      const wFade=heavy?fade:min(fade,1-max(0,t-1.2)/.6);
+      if(wFade<=.01) return true;
+      const spr=sprite(walkerWreckPart(heavy,role));
+      local(ctx,c.x,c.y,c.a||0,k);
+      drop(ctx,spr,c.a||0,1,.45*wFade);
+      const prevA=ctx.globalAlpha;
+      ctx.globalAlpha=prevA*wFade; draw(ctx,spr); ctx.globalAlpha=prevA;
+      ctx.restore(); return true;
+    }
+    const hvt=c.el||c.hvt;
+    const type=(hvt==='off'||hvt==='shd')?hvt:c.mech?'mech':c.type;
+    if(!Object.hasOwn(enemyCorpses,type)) return false;
+    const k=(c.r||6)/6, u=min(1,t/.26), ease=1-(1-u)*(1-u);
+    const stand=sprite(footmen[type]), dead=sprite(enemyCorpses[type]);
+    const prevA=ctx.globalAlpha;
+    local(ctx,c.x,c.y,c.a||0,k);
+    ctx.translate(-ease*3.2,0); ctx.rotate((c.sp||0)*ease*.6);
+    if(u<1) {
+      ctx.globalAlpha=prevA*(1-u)*fade;
+      ctx.save(); ctx.scale(1-ease*.25,1); draw(ctx,stand);
+      if(type==='shd') { local(ctx,5.28,0); draw(ctx,sprite(shield)); ctx.restore(); }
+      ctx.restore();
+    }
+    drop(ctx,dead,c.a||0,1,.35*ease*fade);
+    ctx.globalAlpha=prevA*ease*fade; draw(ctx,dead);
+    ctx.globalAlpha=prevA;
+    ctx.restore(); return true;
   }
 
   // Air drops. The canopy is normalized to a radius of sixteen art units.
@@ -2128,11 +2335,16 @@
     const dt=clamp(api.tierOf?.('dmg')|0,0,armies[1].length-1);
     const st=clamp(api.tierOf?.('squad')|0,0,armies[0].length-1);
     sprite(armies[1][dt].art); sprite(armies[0][st].art);
-    if(alternates[support[st]]) sprite(alternates[support[st]].art);
+    sprite(armies[0][st].downed);
+    if(alternates[support[st]]) {
+      sprite(alternates[support[st]].art);
+      sprite(alternates[support[st]].downed);
+    }
     sprite(boot);
     for(let i=0;i<flares.length;++i) sprite(flares[i]);
     sprite(upper); sprite(lower); sprite(piston); sprite(claw);
     for(const k in footmen) sprite(footmen[k]);
+    for(const k of ['grunt','runner','brute','shooter','bomber']) sprite(enemyCorpses[k]);
   }
   V.on('startRun',prewarm,10);
   V.on('renderWorldAAA',()=>{beginFrame(); return false;},-10);
@@ -2143,6 +2355,7 @@
   V.on('drawSkyPost',c=>{if(deferPass){flushGlows(c); deferPass=false;}},-20);
   V.on('drawSoldierBodyCustom',drawSoldierBodyCustom,-10);
   V.on('drawEnemyInfCustom',drawEnemyInfCustom,-10);
+  V.on('drawCorpseCustom',drawCorpseCustom,-10);
   V.on('drawChuteCustom',drawChuteCustom,-10);
   V.on('drawTransportCustom',drawTransportCustom,-10);
   V.on('drawLCCustom',drawLCCustom,-10);
@@ -2423,6 +2636,7 @@
     return {cachedSprites:cache.size,cacheHits:hits,cacheMisses:misses,draws,lightsSubmitted:lights,active:active()};
   }
   V.infantry={
-    version:'2.0.0',enabled:true,groups,renderGallery,hideGallery,clearCache,stats
+    version:'2.0.0',enabled:true,groups,renderGallery,hideGallery,clearCache,stats,
+    drawDownedFriendly
   };
 })(window.FORT_V2);
