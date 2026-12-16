@@ -37,7 +37,7 @@ CAP_RUNTIME = NATIVE / "node_modules" / "@capacitor" / "core" / "dist" / "capaci
 INFO_PLIST = NATIVE / "ios" / "App" / "App" / "Info.plist"
 PBXPROJ = NATIVE / "ios" / "App" / "App.xcodeproj" / "project.pbxproj"
 # Files next to index.html that the page loads by relative path.
-ROOT_FILES = ("apple-touch-icon.png",)
+ROOT_FILES = ("apple-touch-icon.png", "messages.json")
 # Folders next to index.html that the page loads from by relative path (soundtrack + v2 JS modules).
 ROOT_DIRS = ("music", "js")
 WWW = NATIVE / "www"

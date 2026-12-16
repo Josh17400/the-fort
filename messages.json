@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "messages": [
+    {
+      "id": "2026-12-v2-aaa-launch",
+      "date": "2026-12-16",
+      "badge": "MAJOR UPDATE · v2.0",
+      "accent": "gold",
+      "pinned": true,
+      "title": "Thank You for Playing — Welcome to The Fort 2.0!",
+      "author": "From the Developer",
+      "body": [
+        "Hey everyone — a huge thank you to everybody who has been playing The Fort! Your support, feedback, and ideas have been awesome, and they pushed this update way further than we ever imagined.",
+        "This is our biggest update yet. Here's a quick rundown of the new features, graphical overhaul, and quality-of-life upgrades now live in the game:"
+      ],
+      "sections": [
+        {
+          "heading": "NEW SUPER WEAPONS & SKUNKWORKS",
+          "items": [
+            "6 Deployable Super Weapons — Behemoth Siege Walker, Valkyrie Helicarrier, Ratte Super-Heavy Landship, Archangel Orbital Weapons Platform, Titan-X Apex Assault Mech, and Hive-Mind Drone Carrier. Unlock them through R&D, customize & Test Fire them in the brand-new Super Weapon Hangar, evolve them from Mark I → Mark II → Mark III OMEGA, and unleash them on the battlefield.",
+            "Skunkworks Apex Tech Tree — unlock Autonomous Robo-Soldiers, Vanguard Mech Walkers, MLRS Rocket Trucks, Stealth VTOL Gunships, and the Arc-Plasma Spire.",
+            "Med Bay, Engineering Bay & Manual Silo — hire medics to rescue downed squadmates, hire engineers to repair damaged base equipment, and tap the Missile Silo button anytime to pick your own strike point."
+          ]
+        },
+        {
+          "heading": "AAA GRAPHICS, LASERS & BATTLEFIELD HAZARDS",
+          "items": [
+            "Brand-New High (AAA) Graphics Engine — rebuilt WebGL2 2.5D lighting with natural filmic color, dynamic shadows, volumetric explosions, and fully overhauled models and animations for infantry, vehicles, aircraft, bosses, and fort floors.",
+            "Overhauled Lasers & Lightning — lasers now wind up before unleashing raw volumetric plasma power with molten target impacts, and lightning bolts fork and crackle across the battlefield.",
+            "Dynamic Weather & Gas Attacks — weather Thunderstorms with lightning strikes, swirling Sandstorms and Blizzards, and Chemical Gas attacks where your troops pause to seal their gas masks before jumping back into the fight."
+          ]
+        },
+        {
+          "heading": "CONTROLS, BALANCE & BUG FIXES",
+          "items": [
+            "Playable Commander & Living Base — move your Commander around the fort with the joystick while soldiers patrol and man emplacements.",
+            "Camera Pan & Zoom — two-finger pan and pinch zoom, one-finger PAN toggle, and an instant CENTER button.",
+            "+1 / +5 / +10 Mass Upgrades in both the Armory and Super Weapon Hangar, rebalanced 8-theater scaling and Valor progression, fixed storm rendering and fallen-unit visuals, and boosted late-wave chaos performance for smooth 60+ FPS."
+          ]
+        }
+      ],
+      "footer": "Tap the Dispatch icon in the top bar anytime to re-read updates or check for new messages. Thanks again for holding the line!"
+    }
+  ]
+}

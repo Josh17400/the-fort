@@ -1,11 +1,16 @@
 /* The Fort · command interface. The game owns the views, progression and input.
- * Keep the dynamic renderers replaceable. Only Settings and telemetry need new DOM. */
+ * Keep additions such as Command Dispatch independent of the game renderers. */
 (function (v2) {
   'use strict';
 
   if (!v2 || v2.ui) return;
   const api = v2.api;
   const byId = id => document.getElementById(id);
+  const DISPATCH_REMOTE = 'https://josh17400.github.io/the-fort/messages.json';
+  const DISPATCH_LOCAL = './messages.json';
+  const DISPATCH_SEEN_KEY = 'fort_dispatch_seen_v1';
+  const DISPATCH_CACHE_KEY = 'fort_dispatch_cache_v1';
+  const DISPATCH_REFRESH_MS = 15 * 60 * 1000;
 
   const css = `
 /* Materials and type */
@@ -125,20 +130,49 @@ body :is(.rtr, .seg, .cats, .rsc) button:focus-visible {outline-offset:-3px}
 }
 .hdr .chip b {color:rgb(var(--rim))}
 .hdr .chip:active {transform:translateY(1px) scale(.97);background-color:rgba(var(--rim),.1)}
-#settingsBtn {background:var(--v2-rim),#1a231e;border-color:var(--c-line-2)}
+#settingsBtn, #dispatchBtn {background:var(--v2-rim),#1a231e;border-color:var(--c-line-2)}
+#dispatchBtn.has-unread {color:var(--c-gold-hi);border-color:#efbd60a6}
+.v2-disp-dot {
+  position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;
+  background:#ffdc78;box-shadow:0 0 0 2px #1a231e,0 0 9px #ffcf55;
+}
+.v2-disp-dot[hidden], #v2DispNewPill[hidden] {display:none}
+@media (prefers-reduced-motion:no-preference) {
+  body:not(.rm) #home.on .v2-disp-dot:not([hidden]) {animation:v2DispPulse 2.5s ease-in-out infinite}
+  body:not(.rm) #v2DispRefresh[aria-busy=true] svg {animation:v2DispSpin .95s linear infinite}
+}
+@keyframes v2DispPulse {50%{opacity:.72;transform:scale(.85)}}
+@keyframes v2DispSpin {to{transform:rotate(1turn)}}
 @media (hover:hover) {
   .hdr .chip:hover {border-color:rgba(var(--rim),.74);background-color:rgba(var(--rim),.08)}
+  #dispatchBtn:hover, .v2-disp-head .icon-btn:hover {color:#ffe29c;border-color:#f7cb75b3}
   .nv:hover,.dk:hover {color:#ffde94}
+}
+@media (min-width:900px) and (min-height:501px) and (max-width:1179px) {
+  .hdr-in:has(#dispatchBtn) {gap:10px}
+  .hdr-in:has(#dispatchBtn) .chip {padding-inline:9px;gap:6px}
+  .hdr-in:has(#dispatchBtn) .nv {padding-inline:8px;gap:5px}
+  .hdr-in:has(#dispatchBtn) #hdrDeploy {padding-inline:10px}
 }
 @media (max-width:899px),(max-height:500px) and (orientation:landscape) {
   .hdr .chip:after {inset:-4px 0}
   .hdr-in {grid-template-columns:auto repeat(3,minmax(44px,max-content)) minmax(0,1fr) 44px}
+  .hdr-in:has(#dispatchBtn) {grid-template-columns:auto repeat(3,minmax(44px,max-content)) minmax(0,1fr) 44px 44px}
+  #dispatchBtn {grid-column:6}
+  .hdr-in:has(#dispatchBtn) #settingsBtn {grid-column:7}
   .hdr .chip b {min-width:0;overflow:hidden;text-overflow:ellipsis}
 }
-@media (max-width:420px) {
-  .hdr-in {grid-template-columns:32px repeat(3,minmax(44px,max-content)) 1fr 44px;gap:6px}
-  .hdr .chip {padding:0 7px;gap:7px}
-  .hdr .chip b {font-size:14px}
+@media (max-width:430px) {
+  .hdr-in:has(#dispatchBtn) {
+    grid-template-columns:30px repeat(3,minmax(40px,max-content)) minmax(0,1fr) 44px 44px;
+    gap:5px;padding-inline:calc(10px + var(--safe-l)) calc(10px + var(--safe-r));
+  }
+  .logo .mark {width:30px;height:30px}
+  .logo .mark:after {inset:-7px -3px -7px -11px}
+  .hdr .chip {padding:0 7px;gap:5px;min-width:40px}
+  .hdr .chip:after {inset:-4px -2px;min-width:44px;min-height:44px}
+  .hdr .chip b {font-size:13px}
+  .hdr .chip .u {display:none}
   .hdr .chip .ic {width:14px;height:14px}
 }
 @media (max-height:500px) and (orientation:landscape) {
@@ -652,6 +686,103 @@ body[data-hq="0"] :is(.modal,#hud *,#medalToast,#dock,#home .hdr) {
   #overlay .sh-body #pauseAd {grid-row:4}
 }
 
+/* Command Dispatch. Only the feed scrolls, so the controls stay within the safe area. */
+#v2DispatchModal {
+  --disp-pad:18px;z-index:26;
+  padding:calc(14px + var(--safe-t)) calc(14px + var(--safe-r)) calc(14px + var(--safe-b)) calc(14px + var(--safe-l));
+  background:rgba(4,9,7,.78);
+}
+#v2DispatchModal>.v2-disp-panel {
+  width:100%;max-width:640px;max-height:min(100%,880px);min-width:0;padding:0;overflow:hidden;
+  border:1px solid #d9b56266;border-radius:14px;
+  background:radial-gradient(ellipse 360px 100px at 36px 0,#ffc45b21,transparent),var(--v2-steel);
+  box-shadow:var(--hi-top),0 0 0 3px #0004,0 20px 60px #000a;
+}
+.v2-disp-panel.ticks:before,.v2-disp-panel.ticks:after {z-index:2;border-color:#ffda84}
+.v2-disp-head,.v2-disp-footer {flex:none;position:sticky;z-index:1}
+.v2-disp-head {
+  top:0;display:flex;align-items:center;gap:6px;padding:15px var(--disp-pad);
+  border-bottom:1px solid #deb36947;background:linear-gradient(100deg,#ffdc8708,transparent);
+}
+.v2-disp-head:before {
+  content:"";position:absolute;left:var(--disp-pad);top:0;width:52px;height:2px;
+  background:#ffdc89;box-shadow:0 0 12px 2px #ffb83c66;
+}
+.v2-disp-heading {flex:1;min-width:0}
+.v2-disp-kicker {display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px}
+.v2-disp-kicker .eyebrow {color:#f6ce7a;letter-spacing:.11em}
+#v2DispTitle {
+  margin:5px 0 0;font:800 clamp(17px,4.8vw,22px)/1.12 var(--f-display);
+  letter-spacing:.06em;color:#fff7df;text-shadow:0 2px 2px #0006;
+}
+.v2-disp-head .icon-btn {width:44px;height:44px;color:var(--c-text-2);background:#0a100e5c;border-color:var(--c-line-2)}
+#v2DispRefresh[aria-busy=true] {color:var(--c-gold-hi);cursor:progress}
+.v2-disp-body {
+  flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+  padding:var(--disp-pad);background:var(--v2-grid),#090f0ddd;scrollbar-color:#766641 #101512;scrollbar-width:thin;
+}
+.v2-disp-card {
+  --signal:255,213,117;overflow-wrap:anywhere;padding:18px;border:1px solid var(--c-line-2);
+  border-radius:10px;background:linear-gradient(160deg,rgba(var(--signal),.055),transparent 180px),var(--g-card);
+  box-shadow:var(--v2-lift);
+}
+.v2-disp-card[data-accent=blue] {--signal:144,208,255}
+.v2-disp-card[data-accent=green] {--signal:147,235,174}
+.v2-disp-card[data-accent=red] {--signal:255,154,134}
+.v2-disp-card.is-unread {border-color:#eac16d63;box-shadow:inset 3px 0 #f5c567,var(--v2-lift)}
+.v2-disp-card+.v2-disp-card {margin-top:14px}
+.v2-disp-bar {display:flex;align-items:center;flex-wrap:wrap;gap:7px 9px}
+.v2-disp-badge,.v2-disp-new,#v2DispNewPill {
+  font:800 11px/1.2 var(--f-display);letter-spacing:.07em;padding:4px 7px;border-radius:5px;
+}
+.v2-disp-badge {
+  color:rgb(var(--signal));background:rgba(var(--signal),.1);box-shadow:inset 0 0 0 1px rgba(var(--signal),.42);
+}
+.v2-disp-new,#v2DispNewPill {background:#ffda7c;color:#291b04;white-space:nowrap}
+#v2DispNewPill {padding:3px 7px;border-radius:20px}
+.v2-disp-meta {font:500 12px/1.4 var(--f-body);color:var(--c-text-2)}
+.v2-disp-title {margin:12px 0 0;font:800 20px/1.22 var(--f-display);color:#fff7df;text-wrap:balance}
+.v2-disp-p,.v2-disp-empty {margin:10px 0 0;font:400 14px/1.55 var(--f-body);color:var(--c-text)}
+.v2-disp-empty {margin:0;padding:28px 12px;text-align:center;text-wrap:balance}
+.v2-disp-sec {margin-top:18px;padding-top:15px;border-top:1px solid var(--c-line)}
+.v2-disp-sh {
+  margin:0 0 9px;padding-left:9px;border-left:3px solid rgb(var(--signal));color:rgb(var(--signal));
+  font:800 12px/1.35 var(--f-display);letter-spacing:.095em;text-transform:uppercase;
+}
+.v2-disp-list {margin:0;padding:0;list-style:none;font:400 13.5px/1.5 var(--f-body);color:var(--c-text)}
+.v2-disp-list li {position:relative;padding-left:16px}
+.v2-disp-list li+li {margin-top:9px}
+.v2-disp-list li:before {
+  content:"";position:absolute;left:1px;top:.47em;width:5px;height:5px;
+  border:solid rgb(var(--signal));border-width:2px 2px 0 0;transform:rotate(45deg);
+}
+.v2-disp-foot {
+  margin:18px 0 0;padding:11px 13px;border-radius:7px;border:1px solid rgba(var(--signal),.26);
+  background:#060c0a66;color:var(--c-text-2);font:500 12.5px/1.55 var(--f-body);
+}
+.v2-disp-footer {bottom:0;padding:14px var(--disp-pad);border-top:1px solid var(--c-line);box-shadow:var(--hi-top)}
+#v2DispAck {width:100%;min-height:48px;background:var(--g-gold);color:#251905;box-shadow:var(--v2-brass),var(--glow-gold)}
+@media (max-width:599px) {
+  #v2DispatchModal {
+    --disp-pad:12px;align-items:flex-end;padding:calc(14px + var(--safe-t)) var(--safe-r) 0 var(--safe-l);
+  }
+  #v2DispatchModal>.v2-disp-panel {max-height:100%;border-radius:18px 18px 0 0;border-bottom:0}
+  .v2-disp-panel.ticks:before {border-top-left-radius:18px}
+  .v2-disp-panel.ticks:after {border-bottom-right-radius:0}
+  .v2-disp-head {padding-block:13px;gap:5px}
+  .v2-disp-kicker .eyebrow {letter-spacing:.045em;gap:5px}
+  .v2-disp-card {padding:15px}
+  .v2-disp-title {font-size:17px}
+  .v2-disp-footer {padding-block:12px calc(12px + var(--safe-b))}
+  #v2DispAck {font-size:13px;letter-spacing:.075em}
+}
+@media (max-height:500px) and (orientation:landscape) {
+  #v2DispatchModal {--disp-pad:12px;padding-block:calc(6px + var(--safe-t)) calc(6px + var(--safe-b))}
+  .v2-disp-head,.v2-disp-footer {padding-block:7px}
+  #v2DispTitle {margin-top:2px;font-size:18px}
+  .v2-disp-card {padding:14px}
+}
+
 /* Settings retains the original segmented control and its hidden select. */
 @media (min-width:600px) {
   #settings>.panel {max-width:662px}
@@ -1019,6 +1150,370 @@ body.lefty #hud[data-mode=port] #v2SiloWrap {right:auto;left:calc(12px + var(--b
 
   function setText(el, text) {
     if (el.textContent !== text) el.textContent = text;
+  }
+
+  // Command Dispatch is independent of the save. Keep acknowledgements in memory
+  // even when private browsing or a storage quota prevents persistence.
+  function readDispatchJson(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; }
+  }
+
+  function writeDispatchJson(key, data) {
+    try { localStorage.setItem(key, JSON.stringify(data)); } catch (_) {}
+  }
+
+  const seenKeys = readDispatchJson(DISPATCH_SEEN_KEY);
+  const seenSet = new Set(Array.isArray(seenKeys) ? seenKeys.filter(key => typeof key === 'string') : []);
+  let dispatchMessages = [];
+  let dispatchSource = 'none';
+  let dispatchRequest = null;
+  let lastFetchAt = 0;
+  let dispatchOpener = null;
+  let autoPopupPending = false;
+  let autoPopupTimer = 0;
+  let popupBlockerObserver = null;
+
+  function msgKey(msg) {
+    return msg.rev ? (msg.id + ':' + msg.rev) : String(msg.id || '');
+  }
+
+  const isUnread = msg => !seenSet.has(msgKey(msg));
+
+  async function fetchJsonWithTimeout(url, ms = 5000) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer;
+    try {
+      // Bound the body read as well, including on WebViews without AbortController.
+      const timeout = new Promise(resolve => {
+        timer = setTimeout(() => { controller?.abort(); resolve(null); }, ms);
+      });
+      const request = fetch(url, { cache: 'no-store', credentials: 'omit', signal: controller?.signal })
+        .then(res => res.ok ? res.json() : null);
+      const data = await Promise.race([request, timeout]);
+      return Array.isArray(data?.messages) ? data : null;
+    } catch (_) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function loadDispatchFeed() {
+    const isLocalWebPreview =
+      (location.protocol === 'http:' || location.protocol === 'https:') &&
+      (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
+    // A native shell can also serve the app on localhost.
+    const preview = isLocalWebPreview && (!window.Shell || window.Shell.native === false);
+    const url = preview ? DISPATCH_LOCAL : DISPATCH_REMOTE;
+    const data = await fetchJsonWithTimeout(url + '?t=' + Date.now());
+    if (data) {
+      writeDispatchJson(DISPATCH_CACHE_KEY, data);
+      return { source: preview ? 'local' : 'remote', messages: data.messages };
+    }
+    const cache = readDispatchJson(DISPATCH_CACHE_KEY);
+    if (Array.isArray(cache?.messages)) return { source: 'cache', messages: cache.messages };
+    if (!preview) {
+      const bundled = await fetchJsonWithTimeout(DISPATCH_LOCAL);
+      if (bundled) return { source: 'bundled', messages: bundled.messages };
+    }
+    return null;
+  }
+
+  function prepareDispatchMessages(messages) {
+    const text = value => typeof value === 'string' ? value : '';
+    const lines = value => Array.isArray(value) ? value.filter(line => text(line)) : [];
+    const identifier = value => typeof value === 'number' || typeof value === 'string';
+    const result = [];
+    for (const msg of messages) {
+      if (!identifier(msg?.id) || !msg.id) continue;
+      const date = text(msg.date);
+      const time = Date.parse(date);
+      result.push({
+        id: msg.id, rev: identifier(msg.rev) ? msg.rev : undefined,
+        date, time: Number.isFinite(time) ? time : -Infinity,
+        pinned: msg.pinned === true, popup: msg.popup !== false,
+        accent: ['gold', 'blue', 'green', 'red'].includes(msg.accent) ? msg.accent : 'gold',
+        title: text(msg.title), badge: text(msg.badge), author: text(msg.author),
+        body: lines(msg.body), footer: text(msg.footer),
+        sections: Array.isArray(msg.sections) ? msg.sections.map(section => ({
+          heading: text(section?.heading), items: lines(section?.items)
+        })) : []
+      });
+    }
+    // Stable sort retains the publisher's order for pins, ties and undated entries.
+    return result.sort((a, b) => Number(b.pinned) - Number(a.pinned) || (a.pinned ? 0 : b.time - a.time));
+  }
+
+  function getDispatchState() {
+    return {
+      open: !!shown('v2DispatchModal'), loaded: lastFetchAt > 0, loading: !!dispatchRequest,
+      source: dispatchSource, count: dispatchMessages.length,
+      unreadCount: dispatchMessages.filter(isUnread).length, lastFetchAt,
+      messages: dispatchMessages.map(msg => ({
+        id: msg.id, rev: msg.rev, key: msgKey(msg), title: msg.title, date: msg.date,
+        author: msg.author, badge: msg.badge, accent: msg.accent, pinned: msg.pinned,
+        popup: msg.popup, unread: isUnread(msg)
+      }))
+    };
+  }
+
+  function syncDispatchStatus() {
+    const unreadCount = dispatchMessages.filter(isUnread).length;
+    const button = byId('dispatchBtn');
+    if (button) {
+      button.classList.toggle('has-unread', unreadCount > 0);
+      button.querySelector('.v2-disp-dot').hidden = !unreadCount;
+      button.setAttribute('aria-description', unreadCount ? unreadCount + ' new' : '');
+    }
+    const pill = byId('v2DispNewPill');
+    if (pill) {
+      pill.hidden = !unreadCount;
+      setText(pill, unreadCount ? unreadCount + ' NEW' : '');
+    }
+    const refreshBtn = byId('v2DispRefresh');
+    if (refreshBtn) {
+      refreshBtn.setAttribute('aria-busy', String(!!dispatchRequest));
+      refreshBtn.setAttribute('aria-disabled', String(!!dispatchRequest));
+    }
+  }
+
+  function refreshDispatch({ allowAutoPopup = false } = {}) {
+    if (allowAutoPopup && !shown('v2DispatchModal')) autoPopupPending = true;
+    if (dispatchRequest) return dispatchRequest;
+    dispatchRequest = loadDispatchFeed().then(feed => {
+      if (feed) {
+        dispatchMessages = prepareDispatchMessages(feed.messages);
+        dispatchSource = feed.source;
+      }
+      lastFetchAt = Date.now();
+      dispatchRequest = null;
+      syncDispatchStatus();
+      if (shown('v2DispatchModal')) renderDispatchFeed();
+      if (!dispatchMessages.some(msg => msg.popup !== false && isUnread(msg))) cancelDispatchPopup();
+      else maybeAutoPopup();
+      return getDispatchState();
+    });
+    syncDispatchStatus();
+    return dispatchRequest;
+  }
+
+  function cancelDispatchPopup() {
+    autoPopupPending = false;
+    clearTimeout(autoPopupTimer);
+    autoPopupTimer = 0;
+    popupBlockerObserver?.disconnect();
+    popupBlockerObserver = null;
+  }
+
+  function maybeAutoPopup() {
+    if (!autoPopupPending || dispatchRequest || autoPopupTimer || popupBlockerObserver) return;
+    autoPopupTimer = setTimeout(() => {
+      autoPopupTimer = 0;
+      if (!autoPopupPending || dispatchRequest || document.hidden || api.running || !shown('home')) return;
+      const blocker = document.querySelector('.modal.on, #swHangar.on, #adOv.on');
+      if (!blocker) {
+        openDispatch();
+        return;
+      }
+      // Some sheets close without a Home render. Watch just that sheet until it closes.
+      if (typeof MutationObserver !== 'function') return;
+      popupBlockerObserver = new MutationObserver(() => {
+        if (blocker.classList.contains('on')) return;
+        popupBlockerObserver.disconnect();
+        popupBlockerObserver = null;
+        maybeAutoPopup();
+      });
+      popupBlockerObserver.observe(blocker, { attributes: true, attributeFilter: ['class'] });
+    }, 450);
+  }
+
+  function onDispatchVisibility() {
+    if (document.visibilityState !== 'visible' || api.running || !shown('home')) return;
+    if (Date.now() - lastFetchAt >= DISPATCH_REFRESH_MS) refreshDispatch({ allowAutoPopup: true });
+    else maybeAutoPopup();
+  }
+
+  function dispatchCard(msg) {
+    const card = node('article', 'v2-disp-card');
+    card.dataset.accent = msg.accent;
+    const bar = node('div', 'v2-disp-bar');
+    if (msg.badge) bar.append(node('span', 'v2-disp-badge', msg.badge));
+    if (isUnread(msg)) {
+      card.classList.add('is-unread');
+      bar.append(node('span', 'v2-disp-new', 'NEW'));
+    }
+    // Calendar dates in the feed are UTC, including on devices west of Greenwich.
+    const date = Number.isFinite(msg.time) ? new Date(msg.time).toLocaleDateString('en-US', {
+      month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'
+    }) : msg.date;
+    const meta = [date, msg.author].filter(Boolean).join(' · ');
+    if (meta) bar.append(node('span', 'v2-disp-meta', meta));
+    if (bar.firstChild) card.append(bar);
+    card.append(node('h3', 'v2-disp-title', msg.title));
+    for (const paragraph of msg.body) card.append(node('p', 'v2-disp-p', paragraph));
+    for (const section of msg.sections) {
+      if (!section.heading && !section.items.length) continue;
+      const block = node('section', 'v2-disp-sec');
+      if (section.heading) block.append(node('h4', 'v2-disp-sh', section.heading));
+      if (section.items.length) {
+        const list = node('ul', 'v2-disp-list');
+        for (const item of section.items) list.append(node('li', '', item));
+        block.append(list);
+      }
+      card.append(block);
+    }
+    if (msg.footer) card.append(node('p', 'v2-disp-foot', msg.footer));
+    return card;
+  }
+
+  function renderDispatchFeed() {
+    const body = byId('v2DispatchModal').querySelector('.v2-disp-body');
+    if (!dispatchMessages.length) {
+      const empty = node('p', 'v2-disp-empty', dispatchRequest
+        ? 'Checking HQ for dispatches…'
+        : 'No dispatches received yet. Tap Refresh when online to check HQ.');
+      empty.setAttribute('role', 'status');
+      body.replaceChildren(empty);
+      return;
+    }
+    const cards = document.createDocumentFragment();
+    for (const msg of dispatchMessages) cards.append(dispatchCard(msg));
+    body.replaceChildren(cards);
+  }
+
+  function dispatchIconButton(id, label, path) {
+    const button = node('button', 'icon-btn');
+    button.type = 'button';
+    button.id = id;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '20');
+    svg.setAttribute('height', '20');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.9');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const icon = document.createElementNS(ns, 'path');
+    icon.setAttribute('d', path);
+    svg.append(icon);
+    button.append(svg);
+    return button;
+  }
+
+  function ensureDispatchUi() {
+    const settings = document.querySelector('#hdr .hdr-r #settingsBtn');
+    if (settings && !byId('dispatchBtn')) {
+      const button = dispatchIconButton('dispatchBtn', 'Command Dispatch',
+        'M5.3 3.3a9.5 9.5 0 0 0 0 13.4M18.7 3.3a9.5 9.5 0 0 1 0 13.4' +
+        'M8.2 6.2a5.4 5.4 0 0 0 0 7.6M15.8 6.2a5.4 5.4 0 0 1 0 7.6' +
+        'M14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0M8.5 21l3.5-9 3.5 9M10 18h4');
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-controls', 'v2DispatchModal');
+      const dot = node('i', 'v2-disp-dot');
+      dot.hidden = true;
+      dot.setAttribute('aria-hidden', 'true');
+      button.append(dot);
+      button.addEventListener('click', openDispatch);
+      settings.before(button);
+    }
+    if (byId('v2DispatchModal')) return;
+
+    const modal = node('div', 'modal');
+    modal.id = 'v2DispatchModal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', 'v2DispTitle');
+    const panel = node('div', 'panel v2-disp-panel ticks');
+    const head = node('header', 'v2-disp-head');
+    const heading = node('div', 'v2-disp-heading');
+    const kicker = node('div', 'v2-disp-kicker');
+    const pill = node('span');
+    pill.id = 'v2DispNewPill';
+    pill.hidden = true;
+    pill.setAttribute('role', 'status');
+    kicker.append(node('span', 'eyebrow', 'HQ BROADCAST · LIVE FEED'), pill);
+    const title = node('h2', '', 'COMMAND DISPATCH');
+    title.id = 'v2DispTitle';
+    heading.append(kicker, title);
+
+    const check = dispatchIconButton('v2DispRefresh', 'Check for new messages',
+      'M21 4v6h-6M3 20v-6h6M4.5 9a8 8 0 0 1 13.2-2.7L21 10M3 14l3.3 3.7A8 8 0 0 0 19.5 15');
+    check.addEventListener('click', async () => {
+      if (dispatchRequest) return;
+      await refreshDispatch();
+      if (!api.running && shown('v2DispatchModal')) api.sfx?.('buy');
+    });
+    const close = dispatchIconButton('v2DispClose', 'Close Command Dispatch', 'M5 5l14 14M19 5 5 19');
+    close.addEventListener('click', closeDispatch);
+    head.append(heading, check, close);
+    const body = node('div', 'v2-disp-body');
+    const footer = node('footer', 'v2-disp-footer');
+    const ack = node('button', 'btn pri', 'GOT IT · ACKNOWLEDGE');
+    ack.type = 'button';
+    ack.id = 'v2DispAck';
+    ack.addEventListener('click', closeDispatch);
+    footer.append(ack);
+    panel.append(head, body, footer);
+    modal.append(panel);
+    modal.addEventListener('click', e => { if (e.target === modal) closeDispatch(); });
+    document.body.append(modal);
+  }
+
+  function onDispatchKey(e) {
+    if (e.key === 'Escape' || e.code === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeDispatch();
+    } else if (e.key === 'Tab') {
+      const first = byId('v2DispRefresh');
+      const last = byId('v2DispAck');
+      if (document.activeElement === (e.shiftKey ? first : last) || !byId('v2DispatchModal').contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function openDispatch() {
+    if (api.running || !shown('home')) return false;
+    if (shown('v2DispatchModal')) return true;
+    ensureDispatchUi();
+    cancelDispatchPopup();
+    dispatchOpener = document.activeElement;
+    const modal = byId('v2DispatchModal');
+    modal.classList.add('on');
+    if (!lastFetchAt && !dispatchRequest) refreshDispatch();
+    syncDispatchStatus();
+    renderDispatchFeed();
+    modal.querySelector('.v2-disp-body').scrollTop = 0;
+    window.addEventListener('keydown', onDispatchKey, true);
+    byId('v2DispClose').focus({ preventScroll: true });
+    return true;
+  }
+
+  function closeDispatch() {
+    if (!shown('v2DispatchModal')) return false;
+    byId('v2DispatchModal').classList.remove('on');
+    window.removeEventListener('keydown', onDispatchKey, true);
+    // A refresh still in flight has not replaced the displayed cards yet.
+    for (const msg of dispatchMessages) seenSet.add(msgKey(msg));
+    writeDispatchJson(DISPATCH_SEEN_KEY, [...seenSet]);
+    syncDispatchStatus();
+    const target = dispatchOpener?.isConnected && dispatchOpener !== document.body ? dispatchOpener : byId('dispatchBtn');
+    dispatchOpener = null;
+    if (!api.running) target?.focus({ preventScroll: true });
+    return true;
+  }
+
+  function initDispatch() {
+    ensureDispatchUi();
+    document.addEventListener('visibilitychange', onDispatchVisibility);
+    refreshDispatch({ allowAutoPopup: true });
   }
 
   // The selected preset and the renderer the game could actually start can differ.
@@ -1574,9 +2069,12 @@ body.lefty #hud[data-mode=port] #v2SiloWrap {right:auto;left:calc(12px + var(--b
 
   v2.ui = {
     version: '2.0.0', refresh, setReducedFlash, isReducedFlash, getTelemetryState,
-    setPreviewTelemetry, clearPreviewTelemetry, syncGraphicsPicker, syncCommandRespec, stats
+    setPreviewTelemetry, clearPreviewTelemetry, syncGraphicsPicker, syncCommandRespec, stats,
+    openDispatch, closeDispatch, refreshDispatch, getDispatchState
   };
   v2.on('boot', refresh, 50);
+  v2.on('boot', initDispatch, 50);
+  for (const event of ['endRun', 'renderHome', 'renderBase']) v2.on(event, maybeAutoPopup, 50);
   v2.on('renderHome', view => {
     if (view === 'cmd') {
       ensureCmdObserver();
