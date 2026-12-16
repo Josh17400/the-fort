@@ -375,17 +375,14 @@
 
 /* Keep the thumb-side anchors in sync with v2_ui's Silo and joystick rails. */
 #hud[data-mode] #v2SwWrap {
-  position:fixed;z-index:6;pointer-events:none;top:auto;display:flex;
+  position:fixed;z-index:22;pointer-events:none;top:auto;display:flex;
   right:calc(var(--m) + var(--bsR));bottom:calc(292px + var(--bsB));transition-property:none !important;
 }
 body.lefty #hud[data-mode=desk] #v2SwWrap {right:auto;left:calc(var(--m) + var(--bsL))}
 body.mobile #hud[data-mode=desk] #v2SwWrap {right:calc(108px + var(--bsR));bottom:calc(356px + var(--bsB))}
 body.mobile.lefty #hud[data-mode=desk] #v2SwWrap {right:auto;left:calc(108px + var(--bsL))}
-#hud[data-mode=port] #v2SwWrap {right:auto;left:calc(12px + var(--bsL));bottom:calc(268px + var(--bsB))}
-body.lefty #hud[data-mode=port] #v2SwWrap {left:auto;right:calc(12px + var(--bsR))}
-@media (min-height:700px) {
-  #hud[data-mode=port] #v2SwWrap {bottom:calc(320px + var(--bsB))}
-}
+#hud[data-mode=port] #v2SwWrap {right:auto;left:calc(16px + var(--bsL));bottom:calc(156px + var(--bsB))}
+body.lefty #hud[data-mode=port] #v2SwWrap {left:auto;right:calc(16px + var(--bsR))}
 #hud[data-mode=land] #v2SwWrap {right:auto;left:calc(var(--bsL) + 126px);bottom:calc(var(--bsB) + 10px)}
 body.lefty #hud[data-mode=land] #v2SwWrap {left:auto;right:calc(var(--bsR) + 126px)}
 /* The telemetry rail flips when a banner pushes it down past the Silo.
@@ -411,6 +408,7 @@ body.lefty #hud[data-mode=land]:has(#v2SwWrap:not(.off)) #v2HudTel {
   position:relative !important;top:auto !important;right:auto !important;bottom:auto !important;left:auto !important;
   --s:82px;--ink:#afbdc2;--metal:#70818c;--glint:#859aa031;
   width:var(--s);height:var(--s);min-height:var(--s);aspect-ratio:1;flex:none;pointer-events:auto;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;
   gap:1px;border:1px solid var(--metal);border-radius:19px;color:var(--ink);
   background:linear-gradient(155deg,#29322ff5,#0d1516fa);box-shadow:var(--v2-ring),0 0 14px var(--glint);
   font:800 11px/1.1 var(--f-display);font-variant-numeric:tabular-nums;
@@ -426,7 +424,7 @@ body.lefty #hud[data-mode=land]:has(#v2SwWrap:not(.off)) #v2HudTel {
 }
 #hud[data-mode] #v2SwWrap #swBtn.recharging {--metal:#81c8ff;--ink:#b4dcff;--glint:#6e9cc337}
 #hud[data-mode] #v2SwWrap #swBtn.expended canvas {filter:grayscale(1);opacity:.65}
-#hud[data-mode] #v2SwWrap #swBtn:disabled {opacity:1;cursor:default;transform:none}
+#hud[data-mode] #v2SwWrap #swBtn:is(:disabled,[aria-disabled=true]) {opacity:1;cursor:default;transform:none}
 #hud #v2SwWrap #swBtn .rg {
   inset:-1px;padding:3px;background:conic-gradient(var(--metal) calc(var(--p)*360deg),#c8d4ec20 0);
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
@@ -1060,14 +1058,14 @@ body.lefty #hud[data-mode=land]:has(#v2SwWrap:not(.off)) #v2HudTel {
 
   // Battle trigger. The frame hook only samples state every 100ms. No geometry
   // reads, selector scans, canvas redraws or repeated style writes on idle frames.
-  let hud, nextHud = 0;
+  let hud, nextHud = 0, lastTapAt = 0;
   function mountHud() {
     const root = byId('hud');
     if (!root || hud?.wrap.parentNode === root) return;
     const wrap = document.createElement('div');
     wrap.id = 'v2SwWrap';
     wrap.className = 'off';
-    wrap.innerHTML = `<button id="swBtn" class="rbtn" type="button" aria-keyshortcuts="Z" disabled>
+    wrap.innerHTML = `<button id="swBtn" class="rbtn" type="button" aria-keyshortcuts="Z" aria-disabled="true">
       <span class="rg" aria-hidden="true"></span><canvas aria-hidden="true"></canvas>
       <span class="sw-unit"></span><b></b><span class="sw-integrity" aria-hidden="true"><i></i></span><kbd>Z</kbd>
     </button>`;
@@ -1075,13 +1073,22 @@ body.lefty #hud[data-mode=land]:has(#v2SwWrap:not(.off)) #v2HudTel {
     const button = wrap.firstElementChild;
     hud = { wrap, button, name: button.querySelector('.sw-unit'), label: button.querySelector('b'),
       hp: button.querySelector('i'), cv: button.querySelector('canvas') };
-    for (const event of ['pointerdown', 'mousedown', 'touchstart']) {
+    // Instant 0ms trigger on iOS WKWebView (never dropped by multi-touch or thumb drift).
+    button.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      lastTapAt = performance.now();
+      deploy(true);
+    }, { passive: false });
+    for (const event of ['mousedown', 'touchstart']) {
       button.addEventListener(event, e => e.stopPropagation(), { passive: true });
     }
     button.addEventListener('click', e => {
       e.preventDefault();
       e.stopPropagation();
-      deploy();
+      if (performance.now() - lastTapAt < 350) return;
+      deploy(true);
     });
   }
 
@@ -1147,7 +1154,7 @@ body.lefty #hud[data-mode=land]:has(#v2SwWrap:not(.off)) #v2HudTel {
     if (mode !== hud.mode) {
       hud.mode = mode;
       button.className = 'rbtn ' + mode;
-      button.disabled = !ready;
+      button.setAttribute('aria-disabled', String(!ready && mode !== 'active'));
     }
     setText(hud.label, label);
     const ring = clamp(p).toFixed(3);
@@ -1157,11 +1164,37 @@ body.lefty #hud[data-mode=land]:has(#v2SwWrap:not(.off)) #v2HudTel {
     }
   }
 
-  function deploy() {
-    if (!inBattle() || isOpen() || document.querySelector('.modal.on,dialog[open],#adOv.on')) return;
+  function feedbackBusy() {
+    const state = v2.superw?.getBattleState?.();
+    const id = state?.equippedId || state?.id || hud?.id;
+    const name = id ? definition(id).shortName : 'SUPER WEAPON';
+    if (state?.active) {
+      v2.superw?.focusActive?.();
+      api.hapt?.('light', 'sw_locate', 200);
+      api.sfx?.('buy');
+      api.feed?.('LOCATING · ' + name, '103,245,255', 'cmd');
+      return;
+    }
+    api.hapt?.('light', 'sw_busy', 250);
+    api.sfx?.('deny');
+    if (state && (state.canRecharge ?? (state.rechargeWaves > 0 && !state.expended))) {
+      const rem = Math.max(1, Math.ceil((state.rechargeWaves || 25) - (state.wavesHeld || 0)));
+      api.feed?.(name + ' RECHARGING · ' + rem + 'W LEFT', '129,200,255', 'cmd');
+    } else {
+      api.feed?.(name + ' EXPENDED THIS RUN', '255,157,138', 'cmd');
+    }
+  }
+
+  function deploy(fromTap) {
+    if (!inBattle() || isOpen() || document.querySelector('#overlay.on,#settings.on,#perkModal.on,#adOv.on')) return;
     updateHud(true);
-    if (!hud || hud.wrap.classList.contains('off') || hud.button.disabled) return;
+    if (!hud || hud.wrap.classList.contains('off')) return;
+    if (hud.mode !== 'ready') {
+      if (fromTap) feedbackBusy();
+      return;
+    }
     if (ok(v2.superw?.deploy?.())) updateHud(true);
+    else if (fromTap) feedbackBusy();
   }
 
   function typing(target) {

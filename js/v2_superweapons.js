@@ -897,6 +897,7 @@
   function initBattleSw(G) {
     if (!G) return;
     clearFx();
+    ensureSave();
     const eq = getEquipped();
     if (!eq || !isUnlocked(eq)) {
       G.sw = null;
@@ -984,41 +985,93 @@
 
   function createActiveInstance(id, stats) {
     const def = DEF_BY_ID[id];
+    const api = getApi();
+    const G = api && api.G;
     const ph = getFortHalf();
     const wire = getWireOut(ph);
     const vis = getVision();
-    const threatAng = pickDensestAngle();
-    const startAng = threatAng != null ? threatAng : -PI * 0.35;
+
+    // Compute live screen viewport bounds in world space (portrait-phone friendly!)
+    const VW = (api && api.VW) || 0;
+    const VH = (api && api.VH) || 0;
+    const sc = max(0.25, (api && api.sc) || 1);
+    const camX = (G && Number.isFinite(G.camX)) ? G.camX : 0;
+    const camY = (G && Number.isFinite(G.camY)) ? G.camY : 0;
+    const hasView = VW > 0 && VH > 0;
+    const isPortrait = hasView && VW < VH;
+    const halfW = hasView ? (VW * 0.5) / sc : 320;
+    const halfH = hasView ? (VH * 0.5) / sc : 320;
+    const safeX = max(36, halfW - 36);
+    const safeYTop = max(44, halfH - 52);
+    const safeYBot = max(44, halfH - 64);
+
+    // Desired spawn radius by chassis
+    let baseR = max(ph + 56, wire + 18);
+    if (id === 'behemoth') baseR = max(ph + 62, wire + 26);
+    else if (id === 'titanx') baseR = max(ph + 50, wire + 14);
+    else if (id === 'valkyrie') baseR = max(ph + 115, vis * 0.56);
+    else if (id === 'archangel') baseR = ph + 95;
+    else if (id === 'hivemind') baseR = max(ph + 34, 68);
+
+    // On narrow portrait phones (VW < VH), bias toward North (-PI/2 ± 0.55) or South (+PI/2 ± 0.55)
+    // whenever no close on-screen cluster dictates otherwise so the Super Weapon ALWAYS appears in view!
+    const cl = pickCluster(90, false);
+    const threatAng = cl ? atan2(cl.y, cl.x) : null;
+    let startAng = threatAng != null ? threatAng : (isPortrait ? -PI * 0.5 + 0.22 : -PI * 0.35);
+    if (isPortrait) {
+      const candX = cos(startAng) * baseR;
+      const candY = sin(startAng) * baseR;
+      const onScreen = abs(candX - camX) <= safeX && (candY - camY) >= -safeYTop && (candY - camY) <= safeYBot;
+      if (!onScreen) {
+        const useSouth = threatAng != null && sin(threatAng) > 0.25;
+        const basePole = useSouth ? PI * 0.5 : -PI * 0.5;
+        const rel = threatAng != null ? clamp(wrapAng(threatAng - basePole), -0.55, 0.55) : 0.22;
+        startAng = basePole + rel;
+      }
+    }
+
+    // Clamp spawn radius to stay visibly inside the current viewport (while remaining outside fort walls for ground units)
+    const minGroundR = id === 'hivemind' ? max(ph + 26, 56) : (ph + 34);
+    const maxVisR = isPortrait ? max(minGroundR, safeYTop - 8) : max(minGroundR, min(safeX, safeYTop) - 8);
+    const spawnR = hasView ? clamp(baseR, minGroundR, max(minGroundR, maxVisR)) : baseR;
 
     let sx = 0, sy = 0, z = 0;
-    if (id === 'behemoth') {
-      const r = max(ph + 62, wire + 26);
-      sx = cos(startAng) * r;
-      sy = keepRunwayClear(sx, sin(startAng) * r, ph);
-    } else if (id === 'ratte') {
-      const r = max(ph + 56, wire + 18);
-      sx = cos(startAng) * r;
-      sy = keepRunwayClear(sx, sin(startAng) * r, ph);
+    if (id === 'behemoth' || id === 'ratte') {
+      sx = cos(startAng) * spawnR;
+      sy = keepRunwayClear(sx, sin(startAng) * spawnR, ph);
     } else if (id === 'titanx') {
-      const r = max(ph + 50, wire + 14);
-      sx = cos(startAng) * r;
-      sy = keepRunwayClear(sx, sin(startAng) * r, ph);
+      sx = cos(startAng) * spawnR;
+      sy = keepRunwayClear(sx, sin(startAng) * spawnR, ph);
       z = 220; // Orbital drop-pod descent!
     } else if (id === 'valkyrie') {
-      const r = max(ph + 115, vis * 0.56);
-      sx = cos(startAng) * r;
-      sy = sin(startAng) * r;
+      sx = cos(startAng) * spawnR;
+      sy = sin(startAng) * spawnR;
       z = 54;
     } else if (id === 'archangel') {
-      const cl = pickCluster(90, false);
-      sx = cl ? cl.x : cos(startAng) * (ph + 95);
-      sy = cl ? cl.y : sin(startAng) * (ph + 95);
+      sx = cl ? cl.x : cos(startAng) * spawnR;
+      sy = cl ? cl.y : sin(startAng) * spawnR;
       z = 96;
     } else if (id === 'hivemind') {
-      const r = max(ph + 34, 68);
-      sx = cos(startAng) * r;
-      sy = sin(startAng) * r;
+      sx = cos(startAng) * spawnR;
+      sy = sin(startAng) * spawnR;
       z = 40;
+    }
+
+    // Final hard clamp inside live viewport rect so no Super Weapon ever spawns off-screen on iPhone Portrait!
+    if (hasView) {
+      sx = clamp(sx, camX - safeX, camX + safeX);
+      sy = clamp(sy, camY - safeYTop, camY + safeYBot);
+      // Keep ground chassis outside the fort wall box if camera is centered on fort
+      if (def.layer === 'ground') {
+        const dFromFort = hypot(sx, sy);
+        if (dFromFort < ph + 28) {
+          const pushA = dFromFort > 1 ? atan2(sy, sx) : -PI * 0.5;
+          sx = clamp(cos(pushA) * (ph + 32), camX - safeX, camX + safeX);
+          sy = clamp(sin(pushA) * (ph + 32), camY - safeYTop, camY + safeYBot);
+        }
+        sy = clamp(keepRunwayClear(sx, sy, ph), camY - safeYTop, camY + safeYBot);
+      }
+      startAng = atan2(sy, sx);
     }
 
     const omegaBaseCd = max(5.2, 10.0 - max(0, stats.omegaLv - 3) * 0.48);
@@ -1041,8 +1094,9 @@
       z,
       orb: startAng,
       ang: startAng,
-      legAng: startAng + PI * 0.5,
+      legAng: (id === 'behemoth' || id === 'titanx') ? startAng : startAng + PI * 0.5,
       turretAng: startAng,
+      secAng: startAng,
       torsoAng: startAng,
       bank: 0,
       scale: 1,
@@ -1141,6 +1195,18 @@
     return sw;
   }
 
+  function focusActive() {
+    const api = getApi();
+    const G = api && api.G;
+    if (!api || !G || !G.sw || !G.sw.active) return false;
+    const sw = G.sw.active;
+    if (typeof api.setCam === 'function') {
+      api.setCam(sw.x, sw.y);
+      return true;
+    }
+    return false;
+  }
+
   function deploy() {
     const api = getApi();
     const G = api && api.G;
@@ -1156,6 +1222,20 @@
     G.sw.wavesHeld = 0;
     G.sw.active = createActiveInstance(id, stats);
 
+    const sw = G.sw.active;
+
+    // Auto-focus camera if the Super Weapon isn't comfortably inside the inner 70% of the live viewport
+    if (api.VW > 0 && api.VH > 0) {
+      const scNow = max(0.25, api.sc || 1);
+      const camX = Number.isFinite(G.camX) ? G.camX : 0;
+      const camY = Number.isFinite(G.camY) ? G.camY : 0;
+      const halfW = (api.VW * 0.5) / scNow;
+      const halfH = (api.VH * 0.5) / scNow;
+      if (abs(sw.x - camX) > halfW * 0.70 || abs(sw.y - camY) > halfH * 0.70) {
+        focusActive();
+      }
+    }
+
     // Dramatic deployment klaxon, slow-mo, shake, haptic & banner!
     if (typeof api.sfx === 'function') api.sfx('tbin');
     if (typeof api.slowMo === 'function') api.slowMo(0.65, 0.42);
@@ -1169,7 +1249,6 @@
       api.feed(def.shortName + ' ONLINE · ' + stats.markLabel + ' (' + stats.duration + 's)', def.rgb, 'star');
     }
 
-    const sw = G.sw.active;
     pushRing(sw.x, sw.y, 12, 115, def.accent, 4, 0.65, false);
     submitLight(sw.x, sw.y, 160, def.rgb, 1.35, 36);
     if (V2.chaosgl2 && typeof V2.chaosgl2.submitShockwave === 'function') {
@@ -1210,9 +1289,8 @@
     const wire = getWireOut(ph);
     const patrolR = max(ph + 62, wire + 26);
 
-    // Arrival march-in
+    // Arrival drop-in shockwave (stride stays ground-locked to real motion — zero foot sliding!)
     if (sw.enterK < 1) {
-      sw.stridePhase += dt * 4.5;
       if (!sw.enterImpacted && sw.enterK >= 0.6) {
         sw.enterImpacted = true;
         pushRing(sw.x, sw.y, 14, 105, '#f59e0b', 4, 0.5, false);
@@ -1222,45 +1300,84 @@
       }
     }
 
-    // Commanding outer-perimeter arc patrolling toward the heaviest threat
+    // Commanding outer-perimeter arc patrolling toward the heaviest threat (smooth lookahead tangent — zero stutter!)
     const tgt = pickTarget(sw.x, sw.y, max(340, getVision() * 1.25), { preferHeavy: true, canAir: false });
     const sweeping = sw.omegaActiveT > 0;
-    const orbSpd = (sweeping ? 0.06 : 0.20) * sw.stats.speedMult;
+    const curOrb = atan2(sw.y, sw.x);
+    const curR = hypot(sw.x, sw.y);
+    sw.orb = curOrb;
 
+    let needWalk = false;
+    let goalOrb = curOrb + 0.34;
     if (tgt) {
       const threatOrb = atan2(tgt.y, tgt.x);
-      const diff = wrapAng(threatOrb - sw.orb);
-      sw.orb += clamp(diff, -orbSpd * 1.6 * dt, orbSpd * 1.6 * dt);
-    } else {
-      sw.orb += orbSpd * dt;
-    }
-
-    const gx = cos(sw.orb) * patrolR;
-    const gy = keepRunwayClear(gx, sin(sw.orb) * patrolR, ph);
-    const dx = gx - sw.x, dy = gy - sw.y, dist = hypot(dx, dy);
-    const maxSpd = (sweeping ? 14 : 36) * sw.stats.speedMult;
-
-    if (dist > 3) {
-      const step = min(dist, maxSpd * dt);
-      sw.x += (dx / dist) * step;
-      sw.y += (dy / dist) * step;
-      sw.speed = clamp(step / max(0.001, maxSpd * dt), 0.25, 1);
-      sw.legAng = turnToward(sw.legAng, atan2(dy, dx), 2.2 * dt);
-      sw.stridePhase += step * 0.14;
-
-      const stepIdx = floor(sw.stridePhase / PI);
-      if (stepIdx !== sw.lastStepIdx) {
-        sw.lastStepIdx = stepIdx;
-        if (api.puff && !_heavyLoad) api.puff(sw.x, sw.y, 4, 7, 0.6, '175,155,125', 18, 0.42);
-        if (api.tone) api.tone(58, 0.09, 'sine', -22, 0.032);
+      const orbDiff = wrapAng(threatOrb - curOrb);
+      if (abs(orbDiff) > 0.16 || abs(curR - patrolR) > 10) {
+        needWalk = true;
+        goalOrb = curOrb + clamp(orbDiff, -0.38, 0.38);
       }
     } else {
-      sw.speed = max(0, sw.speed - dt * 3);
+      needWalk = true;
     }
 
+    const gx = cos(goalOrb) * patrolR;
+    const gy = keepRunwayClear(gx, sin(goalOrb) * patrolR, ph);
+    const dx = gx - sw.x, dy = gy - sw.y, dist = hypot(dx, dy);
+    const maxSpd = (sweeping ? 12 : 34) * sw.stats.speedMult;
+
+    let movedDist = 0;
+    if (needWalk && dist > 2.5) {
+      const desiredHeading = atan2(dy, dx);
+      // Weighty 150-ton turning (1.2 rad/s); throttle forward push during sharp turns to prevent crab-sliding
+      sw.legAng = turnToward(sw.legAng, desiredHeading, 1.2 * dt);
+      const alignErr = abs(wrapAng(desiredHeading - sw.legAng));
+      const turnThrottle = alignErr > 1.05 ? 0 : clamp(1 - max(0, alignErr - 0.18) / 0.95, 0, 1);
+      const moveStep = min(dist * max(0, cos(alignErr)), maxSpd * turnThrottle * dt);
+      if (moveStep > 0.0001) {
+        const prevX = sw.x, prevY = sw.y;
+        sw.x += cos(sw.legAng) * moveStep;
+        sw.y += sin(sw.legAng) * moveStep;
+        movedDist = hypot(sw.x - prevX, sw.y - prevY);
+      }
+    } else if (tgt) {
+      // Gently square chassis toward active target when holding position so ±55° head tracks cleanly
+      const tgtAng = atan2(tgt.y - sw.y, tgt.x - sw.x);
+      sw.legAng = turnToward(sw.legAng, tgtAng, 0.9 * dt);
+    }
+
+    // Lock stridePhase 1:1 to real world distance moved (TAU / 26 matches ±6.0u planted foot travel)
+    if (movedDist > 0) {
+      sw.stridePhase += movedDist * (TAU / 26);
+      const stepIdx = floor(sw.stridePhase / (PI * 0.5)); // Heavy 4-beat AT-AT footfalls
+      if (stepIdx !== sw.lastStepIdx) {
+        sw.lastStepIdx = stepIdx;
+        const beat = ((stepIdx % 4) + 4) % 4;
+        const side = (beat === 0 || beat === 3) ? 1 : -1;
+        const fore = (beat === 0 || beat === 2) ? 10 : -10;
+        const fx = sw.x + cos(sw.legAng) * fore - sin(sw.legAng) * 10 * side;
+        const fy = sw.y + sin(sw.legAng) * fore + cos(sw.legAng) * 10 * side;
+        if (api.puff && !_heavyLoad) api.puff(fx, fy, 4, 6.5, 0.58, '175,155,125', 16, 0.42);
+        if (api.tone) api.tone(54, 0.09, 'sine', -20, 0.03);
+      }
+    }
+
+    // Smoothly ease sw.speed (0..1) so idle stance settles solidly onto all 4 feet
+    const targetSpeed = maxSpd > 0.01 ? clamp(movedDist / max(0.001, maxSpd * dt), 0, 1) : 0;
+    sw.speed += (targetSpeed - sw.speed) * min(1, dt * 6.5);
+    if (sw.speed < 0.005) sw.speed = 0;
+
+    // Clamp armored AT-AT command head cleanly within ±55° (±0.96 rad) relative to chassis heading
     const desiredHead = tgt ? atan2(tgt.y - sw.y, tgt.x - sw.x) : sw.legAng;
-    sw.turretAng = turnToward(sw.turretAng, desiredHead, 4.4 * dt);
+    const clampedRelHead = clamp(wrapAng(desiredHead - sw.legAng), -0.96, 0.96);
+    const clampedHead = sw.legAng + clampedRelHead;
+    sw.turretAng = turnToward(sw.turretAng, clampedHead, 3.6 * dt);
+    sw.turretAng = sw.legAng + clamp(wrapAng(sw.turretAng - sw.legAng), -0.96, 0.96);
     sw.ang = sw.legAng;
+
+    // Dorsal AA/Flak turret stays free 360° (sw.secAng)
+    const airTrack = up.sec >= 2 ? pickTarget(sw.x, sw.y, max(360, getVision() * 1.3), { airOnly: true, preferHeavy: true }) : null;
+    const desiredSec = airTrack ? atan2(airTrack.y - sw.y, airTrack.x - sw.x) : (tgt ? atan2(tgt.y - sw.y, tgt.x - sw.x) : sw.legAng);
+    sw.secAng = turnToward(sw.secAng != null ? sw.secAng : sw.legAng, desiredSec, 7.5 * dt);
 
     // Primary: Twin Chin Rail-Cannons (piercing line hits)
     sw.priCd -= dt;
@@ -1381,12 +1498,18 @@
         if (d) {
           const p = clamp(1 - sw.omegaActiveT / d.dur, 0, 1);
           const curA = lerp(d.startA, d.endA, p);
-          sw.turretAng = curA;
-          const mx = sw.x + cos(curA) * 24;
-          const my = sw.y + sin(curA) * 24;
+          // Gently pivot chassis toward beam sector when holding position, always keeping head within ±55° (±0.96 rad)
+          if (movedDist < 0.0001) {
+            sw.legAng = turnToward(sw.legAng, curA, 1.2 * dt);
+            sw.ang = sw.legAng;
+          }
+          sw.turretAng = sw.legAng + clamp(wrapAng(curA - sw.legAng), -0.96, 0.96);
+          const beamA = sw.turretAng;
+          const mx = sw.x + cos(beamA) * 24;
+          const my = sw.y + sin(beamA) * 24;
           const len = max(380, getVision() * 1.2);
-          const bx = mx + cos(curA) * len;
-          const by = my + sin(curA) * len;
+          const bx = mx + cos(beamA) * len;
+          const by = my + sin(beamA) * len;
           sw.sweepBeam = { x0: mx, y0: my, x1: bx, y1: by, w: 16 + up.omega * 0.8, col: '#f59e0b', core: '#ffffff' };
 
           d.tick -= dt;
@@ -1395,7 +1518,7 @@
             const beamDmg = refHp * (0.72 + up.omega * 0.08) * mult;
             pierceLine(mx, my, bx, by, 24, 18, beamDmg, { pen: 1, armorBonus: 0.45, crit: true, hitAir: true, burn: 2.5 });
             if (api.shake) api.shake(2.8);
-            submitLight(mx + cos(curA) * 140, my + sin(curA) * 140, 140, '255,180,45', 1.25, 22);
+            submitLight(mx + cos(beamA) * 140, my + sin(beamA) * 140, 140, '255,180,45', 1.25, 22);
           }
         }
         if (sw.omegaActiveT <= 0) {
@@ -2038,6 +2161,7 @@
 
     // Phase 1: Orbital Drop-Pod Crater Impact during enterK (0 -> 0.55)
     if (!sw.enterImpacted) {
+      sw.speed = 0;
       const k = clamp(sw.enterK / 0.55, 0, 1);
       sw.z = (1 - k * k) * 220;
       if (sw.enterK >= 0.55) {
@@ -2059,6 +2183,7 @@
 
     // Jet-Leap Slam parabolic jump kinematics!
     if (sw.leaping) {
+      sw.speed = 0;
       sw.leapK += dt * 1.95;
       const p = clamp(sw.leapK, 0, 1);
       sw.x = lerp(sw.leapFromX, sw.leapToX, p);
@@ -2067,6 +2192,7 @@
       sw.ang = atan2(sw.leapToY - sw.leapFromY, sw.leapToX - sw.leapFromX);
       sw.legAng = sw.ang;
       sw.torsoAng = sw.ang;
+      sw.turretAng = sw.ang;
       if (p >= 1) {
         sw.leaping = false;
         sw.z = 0;
@@ -2084,33 +2210,71 @@
       return;
     }
 
-    // Aggressive bipedal patrol gravitating toward armored clusters
+    // Aggressive bipedal patrol gravitating toward armored clusters (smooth lookahead tangent — zero stutter!)
     const tgt = pickTarget(sw.x, sw.y, max(350, getVision() * 1.25), { preferHeavy: true, canAir: true });
-    const orbSpd = 0.30 * sw.stats.speedMult;
+    const curOrb = atan2(sw.y, sw.x);
+    const curR = hypot(sw.x, sw.y);
+    sw.orb = curOrb;
+
+    let needWalk = false;
+    let goalOrb = curOrb + 0.36;
     if (tgt) {
       const threatOrb = atan2(tgt.y, tgt.x);
-      const diff = wrapAng(threatOrb - sw.orb);
-      sw.orb += clamp(diff, -orbSpd * 1.8 * dt, orbSpd * 1.8 * dt);
+      const orbDiff = wrapAng(threatOrb - curOrb);
+      if (abs(orbDiff) > 0.16 || abs(curR - patrolR) > 10) {
+        needWalk = true;
+        goalOrb = curOrb + clamp(orbDiff, -0.40, 0.40);
+      }
     } else {
-      sw.orb += orbSpd * dt;
-    }
-    const gx = cos(sw.orb) * patrolR;
-    const gy = keepRunwayClear(gx, sin(sw.orb) * patrolR, ph);
-    const dx = gx - sw.x, dy = gy - sw.y, dist = hypot(dx, dy);
-    const maxSpd = 52 * sw.stats.speedMult;
-    if (dist > 3) {
-      const step = min(dist, maxSpd * dt);
-      sw.x += (dx / dist) * step;
-      sw.y += (dy / dist) * step;
-      sw.speed = clamp(step / max(0.001, maxSpd * dt), 0.3, 1);
-      sw.legAng = turnToward(sw.legAng, atan2(dy, dx), 3.4 * dt);
-      sw.stridePhase += step * 0.18;
-    } else {
-      sw.speed = max(0, sw.speed - dt * 4);
+      needWalk = true;
     }
 
+    const gx = cos(goalOrb) * patrolR;
+    const gy = keepRunwayClear(gx, sin(goalOrb) * patrolR, ph);
+    const dx = gx - sw.x, dy = gy - sw.y, dist = hypot(dx, dy);
+    const maxSpd = 50 * sw.stats.speedMult;
+
+    let movedDist = 0;
+    if (needWalk && dist > 2.5) {
+      const desiredHeading = atan2(dy, dx);
+      // Clean bipedal pivoting (2.6 rad/s); dampen forward push during big turns to prevent sideways sliding
+      sw.legAng = turnToward(sw.legAng, desiredHeading, 2.6 * dt);
+      const alignErr = abs(wrapAng(desiredHeading - sw.legAng));
+      const turnThrottle = alignErr > 1.05 ? 0 : clamp(1 - max(0, alignErr - 0.15) / 0.95, 0, 1);
+      const moveStep = min(dist * max(0, cos(alignErr)), maxSpd * turnThrottle * dt);
+      if (moveStep > 0.0001) {
+        const prevX = sw.x, prevY = sw.y;
+        sw.x += cos(sw.legAng) * moveStep;
+        sw.y += sin(sw.legAng) * moveStep;
+        movedDist = hypot(sw.x - prevX, sw.y - prevY);
+      }
+    } else if (tgt) {
+      const tgtAng = atan2(tgt.y - sw.y, tgt.x - sw.x);
+      sw.legAng = turnToward(sw.legAng, tgtAng, 1.4 * dt);
+    }
+
+    // Lock stridePhase 1:1 to real world distance moved (TAU / 30 matches 16u bipedal stride)
+    if (movedDist > 0) {
+      sw.stridePhase += movedDist * (TAU / 30);
+      const stepIdx = floor(sw.stridePhase / PI);
+      if (stepIdx !== sw.lastStepIdx) {
+        sw.lastStepIdx = stepIdx;
+        const side = (stepIdx % 2) ? 1 : -1;
+        const fx = sw.x - sin(sw.legAng) * 8 * side;
+        const fy = sw.y + cos(sw.legAng) * 8 * side;
+        if (api.puff && !_heavyLoad) api.puff(fx, fy, 4, 6, 0.55, '165,160,145', 16, 0.4);
+        if (api.tone) api.tone(64, 0.08, 'sine', -26, 0.03);
+      }
+    }
+
+    // Smoothly ease sw.speed (0..1) so Titan-X settles into a solid planted combat stance when idle
+    const targetSpeed = maxSpd > 0.01 ? clamp(movedDist / max(0.001, maxSpd * dt), 0, 1) : 0;
+    sw.speed += (targetSpeed - sw.speed) * min(1, dt * 7.5);
+    if (sw.speed < 0.005) sw.speed = 0;
+
+    // Independent upper torso slew (5.4 rad/s)
     const desiredTorso = tgt ? atan2(tgt.y - sw.y, tgt.x - sw.x) : sw.legAng;
-    sw.torsoAng = turnToward(sw.torsoAng, desiredTorso, 6.2 * dt);
+    sw.torsoAng = turnToward(sw.torsoAng, desiredTorso, 5.4 * dt);
     sw.turretAng = sw.torsoAng;
     sw.ang = sw.legAng;
 
@@ -3089,6 +3253,196 @@
     }
   }
 
+  function fillRoundRect(ctx, x, y, w, h, r) {
+    const rr = min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
+  }
+
+  function drawWorldNameplateAndBeacon(info) {
+    const api = getApi();
+    const G = api && api.G;
+    const ctx = api && api.ctx;
+    if (!ctx || !G || !G.sw || !G.sw.active) return;
+
+    const sw = G.sw.active;
+    const sc = max(0.3, (info && info.sc) || api.sc || 1);
+    const px = 1 / sc;
+    const liftY = (sw.z || 0) * 0.45;
+    const pulse = 0.5 + 0.5 * sin(sw.time * 7);
+
+    // 1. Glowing pulsing ground arrival beacon ring (enterK < 1)
+    if (sw.enterK < 1) {
+      const ek = clamp(sw.enterK, 0, 1);
+      const ringR = 38 + (1 - ek) * 52;
+      const alpha = (1 - ek * 0.72) * (0.65 + 0.35 * pulse);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = sw.accent;
+      ctx.lineWidth = max(2.2, 3 * px);
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, ringR, 0, TAU);
+      ctx.stroke();
+
+      // Rotating 4-bracket orbital drop reticle
+      const spin = sw.time * 2.2;
+      ctx.lineWidth = max(2.6, 3.4 * px);
+      for (let i = 0; i < 4; i++) {
+        const a0 = spin + i * (PI * 0.5) - 0.28;
+        const a1 = a0 + 0.56;
+        ctx.beginPath();
+        ctx.arc(sw.x, sw.y, ringR + 8 * px, a0, a1);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 2. Crisp tactical nameplate + HP/Time bar right above the active Super Weapon
+    const mkShort = sw.mark === 3 ? 'MK III' : sw.mark === 2 ? 'MK II' : 'MK I';
+    const label = '\u2605 ' + sw.shortName + ' \u00b7 ' + mkShort;
+    const fs = clamp(11 * px, 7.5, 16);
+    const padX = 7 * px;
+    const barH = 3.2 * px;
+    const pillH = fs + padX * 1.15 + barH + 3.5 * px;
+
+    ctx.save();
+    ctx.font = '800 ' + fs.toFixed(1) + 'px Oxanium, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const textW = ctx.measureText(label).width;
+    const pillW = max(72 * px, textW + padX * 2.2);
+    const nx = sw.x;
+    const ny = sw.y - liftY - max(38, 44 * px) - pillH * 0.5;
+    const bx = nx - pillW * 0.5;
+    const by = ny - pillH * 0.5;
+
+    // Pill backdrop & accent rim
+    fillRoundRect(ctx, bx, by, pillW, pillH, 5 * px);
+    ctx.fillStyle = 'rgba(7,12,18,0.84)';
+    ctx.fill();
+    ctx.strokeStyle = sw.accent;
+    ctx.lineWidth = max(1.2, 1.5 * px);
+    ctx.stroke();
+
+    // Label text
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(label, nx, by + fs * 0.65 + 2.5 * px);
+
+    // Bottom progress strip: time remaining (left/top accent) + HP (if mortal)
+    const barX = bx + 5 * px;
+    const barW = pillW - 10 * px;
+    const barY = by + pillH - barH - 3.2 * px;
+    const timePct = clamp(sw.life / max(0.01, sw.maxLife), 0, 1);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.fillStyle = sw.accent;
+    ctx.fillRect(barX, barY, barW * timePct, barH);
+
+    if (!sw.untargetable && Number.isFinite(sw.hp) && sw.maxHp > 0) {
+      const hpPct = clamp(sw.hp / sw.maxHp, 0, 1);
+      const hpH = max(1.2 * px, barH * 0.45);
+      ctx.fillStyle = hpPct > 0.35 ? '#4ade80' : '#f87171';
+      ctx.fillRect(barX, barY - hpH - 1.2 * px, barW * hpPct, hpH);
+    }
+    ctx.restore();
+  }
+
+  function drawOffscreenIndicator(info) {
+    const api = getApi();
+    const G = api && api.G;
+    if (!info || !info.ctx || !G || !G.sw || !G.sw.active) return;
+
+    const sw = G.sw.active;
+    const ctx = info.ctx;
+    const VW = info.VW || api.VW || 0;
+    const VH = info.VH || api.VH || 0;
+    const sc = max(0.25, info.sc || api.sc || 1);
+    if (VW <= 0 || VH <= 0) return;
+
+    const camX = Number.isFinite(G.camX) ? G.camX : 0;
+    const camY = Number.isFinite(G.camY) ? G.camY : 0;
+    const sx = VW * 0.5 + (sw.x - camX) * sc;
+    const sy = VH * 0.5 + (sw.y - (sw.z || 0) * 0.45 - camY) * sc;
+
+    // Only draw edge arrow when active Super Weapon is outside the comfortable live viewport
+    if (sx >= 24 && sx <= VW - 24 && sy >= 58 && sy <= VH - 74) return;
+
+    const cx = VW * 0.5;
+    const cy = VH * 0.5;
+    const dx = sx - cx;
+    const dy = sy - cy;
+    const ang = atan2(dy, dx);
+    const ux = cos(ang);
+    const uy = sin(ang);
+
+    const padL = 46, padR = 46, padT = 80, padB = 110;
+    const limX = max(24, cx - (ux < 0 ? padL : padR));
+    const limY = max(24, cy - (uy < 0 ? padT : padB));
+    const tx = abs(ux) > 1e-4 ? limX / abs(ux) : 1e9;
+    const ty = abs(uy) > 1e-4 ? limY / abs(uy) : 1e9;
+    const t = min(tx, ty);
+    const ex = clamp(cx + ux * t, padL, VW - padR);
+    const ey = clamp(cy + uy * t, padT, VH - padB);
+    const pulse = 0.55 + 0.45 * sin(sw.time * 8);
+
+    ctx.save();
+    // Pulsing directional chevron arrow at edge pointing straight toward the Super Weapon
+    ctx.save();
+    ctx.translate(ex, ey);
+    ctx.rotate(ang);
+    ctx.globalAlpha = 0.35 + 0.35 * pulse;
+    ctx.strokeStyle = sw.accent;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 14 + pulse * 4, 0, TAU);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.96;
+    ctx.fillStyle = sw.accent;
+    ctx.strokeStyle = '#070c12';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-8, -9);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-8, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Compact tactical pill inset slightly toward center so it never clips
+    const label = '\u2605 ' + sw.shortName;
+    ctx.font = '800 11px Oxanium, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(label).width;
+    const pw = max(72, tw + 16);
+    const ph = 22;
+    const px = clamp(ex - ux * (pw * 0.5 + 16), 12 + pw * 0.5, VW - 12 - pw * 0.5);
+    const py = clamp(ey - uy * 24, 62 + ph * 0.5, VH - 90 - ph * 0.5);
+
+    fillRoundRect(ctx, px - pw * 0.5, py - ph * 0.5, pw, ph, 6);
+    ctx.fillStyle = 'rgba(7,12,18,0.88)';
+    ctx.fill();
+    ctx.strokeStyle = sw.accent;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(label, px, py + 0.5);
+    ctx.restore();
+  }
+
   // ==================== TITAN-X AEGIS HEX-SHIELD DAMAGE REDUCTION ====================
   function getActiveFortDmgMult() {
     const api = getApi();
@@ -3191,6 +3545,14 @@
     renderSuperWeaponLayer(ctx, 'air');
   }, 45);
 
+  V2.on('drawWorldEnd', (info) => {
+    drawWorldNameplateAndBeacon(info);
+  }, 48);
+
+  V2.on('drawHud', (info) => {
+    drawOffscreenIndicator(info);
+  }, 48);
+
   // ==================== PUBLIC API EXPORT ====================
   V2.superw = {
     CATALOG,
@@ -3210,6 +3572,7 @@
     buyUpgrade,
     getStats,
     deploy,
+    focusActive,
     getBattleState,
     isFeatureOpen,
     openHangar

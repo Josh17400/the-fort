@@ -18,6 +18,10 @@
   const unit = (v, fallback) => clamp(num(v, fallback));
   const mark = v => clamp(floor(num(v, 1)), 1, 3);
   const frac = x => x - floor(x);
+  function wrap(a) {
+    a %= TAU;
+    return a <= -PI ? a + TAU : a > PI ? a - TAU : a;
+  }
   const list = a => Array.isArray(a) ? a : NONE;
   const pulse = t => .5 + .5 * sin(t);
   const beat = (t, width = .24) => max(0, 1 - frac(t) / width);
@@ -63,8 +67,8 @@
   // frame, a user color, a target, canvas dimensions or a particular game entity.
   const cache = new Map(), CACHE_LIMIT = 224;
   let serial = 0, g, seed;
-  function part(w, h, paint, density = 11, cap = 512) {
-    return { w, h, paint, density, cap, key: ++serial };
+  function part(w, h, paint, density = 11, cap = 512, key = ++serial) {
+    return { w, h, paint, density, cap, key };
   }
   function canvas(w, h) {
     const c = typeof document !== 'undefined' && document?.createElement
@@ -362,13 +366,9 @@
     });
     tube(-4.95,0,9.9,.34,BLACK);
   });
-  const pad = part(9,6,() => {
-    panel(-4.18,-2.8,8.36,5.6,BLACK,1.25,.21);
-    for(let i=-1;i<=1;i++) panel(1.86,i*1.57-.63,2.39,1.26,STEEL,.26,.16);
-    panel(-3.75,-2.45,5.7,4.9,IRON,1,.31,25);
-    joint(-.46,0,1.8);
-    rivets(-3.1,-1.32,-3.1,1.32,3);
-  });
+  const footShade = part(2,2,() => {
+    disc(0,0,1,rad(0,0,1,'#000000ff','#000000da','#00000069','#00000000'));
+  },48);
   function glow(c, x, y, r, col, k = 1, ry = r, a = 0) {
     if (k < .003 || r <= 0) return;
     const prev = c.globalCompositeOperation;
@@ -388,7 +388,8 @@
   }
 
   // ── Shared animation state, populated once per public draw call.
-  const frame = {};
+  function walkerFrame() { return {legs:[{},{},{},{}]}; }
+  const frame = walkerFrame();
   // The live simulation stores campaign Mark and cooldown state separately.
   // External poses can provide the normalized fields directly.
   function worldMark(sw) { return mark(num(sw.mk,num(sw.mark,1))); }
@@ -396,6 +397,7 @@
     p = p || EMPTY;
     f.c=c; f.i=i; f.m=m; f.col=accent[i]; f.t=num(p.t,num(p.time));
     f.walk=num(p.walkPhase,num(p.stridePhase));
+    f.speed=unit(p.speed,abs(f.walk)>.005?1:0);
     f.night=night ? 1 : 0; f.shadow=false; f.preview=false; f.world=world;
     f.hull=world ? num(p.ang) : 0;
     f.aim=world ? relative(p.turretRelAng,p.turretAng,f.hull) : num(p.turretAng);
@@ -409,10 +411,17 @@
     f.hp=unit(p.hpFrac,num(p.maxHp)>0 && finite(p.hp)?unit(p.hp/p.maxHp,1):1);
     f.enter=unit(p.enterK,1); f.len=max(0,num(p.beamLen)); f.drones=list(p.drones);
     f.lock=max(f.hot,p.lockdown === true || p.lockedDown ? 1 : unit(p.lockdown));
-    f.leap=!!p.leaping || f.z>2; f.leapK=unit(p.leapK);
+    f.leap=!!p.leaping || f.z>2 || (i===4 && p.leap===true); f.leapK=unit(p.leapK);
     f.slash=max(0,num(p.slashT,num(p.bladeT))); f.blade=num(p.slashAng,f.hull+f.aim)-f.hull;
     f.fire=0; f.autoBeam=true; f.autoSlash=true; f.autoBomb=true; f.autoWeb=true;
     f.light=.55+.28*f.night+.15*pulse(f.t*3.4)+.22*f.charge;
+    if(i===0) striderPose(f);
+    if(i===4) {
+      const jump=p.leaping || p.leap===true?(finite(p.leapK)?2.5*sin(f.leapK*PI):1):0;
+      const air=clamp(max((f.z-2)/6,jump));
+      f.tuck=air*air*(3-2*air);
+      titanPose(f);
+    }
     return f;
   }
   function relative(rel, world, hull) { return num(rel,num(world,hull)-hull); }
@@ -433,136 +442,270 @@
   }
   function variants(make) { return [null,make(1),make(2),make(3)]; }
 
-  // ── Behemoth. The head, chin hardpoints and sight line share the neck pivot.
+  // Keep the original paint seeds of the other chassis and the Hangar when
+  // adding walker parts. Negative keys use the same bounded sprite cache.
+  let walkerKey=0;
+  function walkerPart(w,h,paint,density=16) {
+    return part(w,h,paint,density,512,--walkerKey);
+  }
+  function plantFoot(f,p,leg,angle,scale,contact) {
+    const {x,y,lift,u}=leg, {c,speed,shadow}=f;
+    if(!shadow && !f.leap && f.enter>=1) {
+      blit(c,footShade,x+.75*lift,y+1.45*lift,angle,5.9,4.6,.62-.24*lift,true);
+      if(speed>.15 && u<contact) {
+        const q=u/contact, k=speed*(1-q);
+        blit(c,dust,x-1.6-q,y,angle,5+3*q,3.9+3*q,.65*k);
+        blit(c,dust,x+2.6,y+Math.sign(y)*(2.4+q),angle,2.6+q,1.8+q,.53*k);
+      }
+    }
+    put(f,p,x,y,angle,scale);
+  }
+
+  // ── Behemoth. Fixed parallel tracks, ordered FR, RL, FL, RR.
+  const offsets=[0,.5*PI,PI,1.5*PI];
+  const striderIdle=[1.6,1.2,-1.2,-1.4];
+  const collarX=9.1, dorsalX=2.1, chinY=3.12;
+  function striderPose(f) {
+    const headAim=clamp(wrap(f.aim),-.96,.96);
+    f.aim=headAim;
+    let rollY=0, pitchX=0, heave=0;
+    for(let j=0;j<4;j++) {
+      const leg=f.legs[j], s=j===0 || j===3?1:-1, front=!(j&1);
+      const hipX=front?8.2:-9.6, u=frac((f.walk+offsets[j])/TAU);
+      const sw=max(0,(u-.70)/.30);
+      const strideX=u<.70?6*(1-2*(u/.70)):-6+12*sw*sw*(3-2*sw);
+      const lift=f.speed*sin(sw*PI);
+      leg.s=s; leg.end=front?1:-1; leg.hipX=hipX; leg.hipY=s*7.6;
+      leg.u=u; leg.lift=lift; leg.y=s*10.1;
+      leg.x=hipX+striderIdle[j]+(strideX-striderIdle[j])*f.speed;
+      // Unload the lifting corner. Only the sprung chassis follows this motion.
+      const load=lift*lift;
+      rollY-=s*.46*load; pitchX-=leg.end*.33*load; heave+=load;
+    }
+    f.rollY=rollY; f.pitchX=pitchX; f.bodyScale=1+.014*heave;
+    f.chinX=17.65-1.38*f.kick;
+    f.railX=18.44-f.kick;
+    f.muzzleX=pitchX+f.bodyScale*(collarX+f.railX*cos(headAim));
+    f.muzzleY=rollY+f.bodyScale*f.railX*sin(headAim);
+  }
   const strider = variants(m => {
-    const armor=skin[m], trim=edge[m];
+    const armor=skin[m], trim=edge[m], apex=m===3;
+    const flank=apex?'#1d2531':m===2?'#394957':'#495344';
     return {
-      thigh:part(11,6,() => {
-        tube(-5,0,10,1.85,IRON);
-        bevel([-4,-2.36,1.4,-2.8,4.52,-1.3,4.52,1.3,1.4,2.8,-4,2.36],armor,.26,18);
-        joint(3.38,0,1.82,trim);
-        seam([-1.1,-2.25,.21,0,-1.1,2.25]);
-        if(m===3) conduit([-4,0,-1,.01,.34,1,1.65,1],AMBER);
-        else vent(-3.54,-1.36,2,2.72,4);
-      }),
-      hull:part(29,18,() => {
-        bevel(mirror([-14,5,-11.32,8.4,6.9,8.4,12.9,5,14,2.7]),BLACK,.38,44);
+      foot:walkerPart(8.6,7,() => {
+        bevel(mirror([-3.63,2.1,-2.53,3.11,1.86,3.11,3.72,1.83]),BLACK,.24);
         sides(() => {
-          tube(-13.9,5.24,23,1.32);
-          for(let i=0;i<3;i++) {
-            const x=-12.8+i*7.65;
-            panel(x,2.72,7.42,5.14,armor,.83,.26,28);
-            rivets(x+.77,7.21,x+6.33,7.21,4);
-            vent(x+.96,4.1,5,1.7,7);
+          for(let j=0;j<6;j++) {
+            const x=-2.68+j*.93;
+            panel(x,2.32,.69,.94,IRON,.12,.09);
           }
-          eye(-12.2,6.38,.54,RED);
+          tube(-3.87,1.35,7.92,.48,SILVER);
+          panel(-4.03,.52,1.96,1.86,flank,.41,.18);
+          bevel([1.4,.29,3.58,.29,4.12,1.26,3.81,2.25,1.42,2.59],armor,.18,7);
+          seam([3,.52,3.47,1.44,3.25,2.12]);
+          if(apex) conduit([-2.5,2.37,1.47,2.37,2.53,1.87],AMBER,.28);
         });
-        bevel(mirror([-13,3.31,-9.32,5.09,7.7,4.53,12.7,2.27]),armor,.37,94);
-        for(let i=0;i<4;i++) {
-          const x=-11.72+i*5.47;
-          panel(x,-3.64,5.2,7.28,i===3 ? trim : armor,.87,.23,20);
-          sides(() => rivets(x+.72,2.96,x+4.44,2.96,3));
-          if (i<2) vent(x+.72,-1.87,3.76,3.74,6);
+        bevel(mirror([-2.93,1.55,-2.04,2.51,1.4,2.51,2.65,1.44]),flank,.23,26);
+        joint(-.21,0,2.05,trim);
+        sides(() => rivets(-1.87,1.84,1.29,1.84,4,.17));
+      }),
+      shin:walkerPart(10,4.9,() => {
+        tube(-4.72,0,9.44,1.44,SILVER);
+        tube(-1.4,0,6.18,1.76,BLACK);
+        sides(() => {
+          tube(-4.31,1.76,7.96,.34,IRON);
+          tube(-3.68,1.76,3.28,.24,trim);
+        });
+        tube(-2.07,0,.76,1.61,trim);
+        bevel([-1.2,-1.41,.3,-2.16,3.73,-2.16,4.57,-1.31,4.57,1.31,3.73,2.16,.3,2.16,-1.2,1.41],flank,.21,19);
+        vent(.38,-1.29,2.26,2.58,4);
+        if(apex) sides(() => conduit([-.43,1.25,.49,1.74,3.44,1.74],AMBER,.29));
+      }),
+      thigh:part(10.4,5.8,() => {
+        tube(-4.85,0,9.63,1.94,IRON);
+        bevel(mirror([-4.93,1.71,-3.74,2.56,-.37,2.56,3.97,2.21,4.81,1.25]),armor,.26,26);
+        panel(-3.98,-1.88,4.62,3.76,flank,.57,.17,9);
+        sides(() => {
+          rivets(-3.41,1.36,-.04,1.36,3,.17);
+          if(apex) conduit([-3.67,2.1,-.28,2.1,1.36,1.54],AMBER,.37);
+        });
+        if(apex) conduit([-3.39,0,-.23,0],AMBER,.74);
+        else vent(-3.26,-.8,2.89,1.6,4);
+        panel(.77,-2.32,3.55,4.64,flank,.68,.18);
+      },16),
+      knee:walkerPart(4.8,5.6,() => {
+        panel(-2.11,-2.55,4.22,5.1,apex?trim:armor,.78,.24,16);
+        joint(0,0,1.6,apex?BLACK:trim);
+        sides(() => rivets(-1.23,1.97,1.23,1.97,2));
+      }),
+      hull:part(28,15.6,() => {
+        bevel(mirror([-13.62,4.21,-10.76,7.28,8.45,7.28,13.25,3.49]),BLACK,.36,44);
+        // Recessed power pack and the two sloping banks of side armor.
+        panel(-13.59,-4.64,5.12,9.28,flank,1.18,.28,34);
+        sides(() => {
+          tube(-13.62,4.18,12.81,.81,IRON);
+          tube(-13.67,4.18,1.48,.86,trim);
+          vent(-13, .53,3.79,2.84,6);
+          tube(-10.28,6.52,19.74,.68,STEEL);
+          tube(-7.69,6.52,8.44,.79,flank);
+          tube(-.28,6.52,.94,.82,BRASS);
+          bevel([-11.91,3.27,-8.96,6.56,7.67,6.56,12.8,3.12,7.1,1.74,-8.08,1.74],flank,.27,35);
+          bevel([-10.24,3.47,-8.19,6.06,-3.76,6.06,-4.74,2.98],armor,.18,23);
+          vent(-8.3,3.94,3.25,1.62,5);
+          bevel([-4.46,3.12,-3.42,6.15,3.09,6.15,4.74,3.12],armor,.23,17);
+          rivets(-2.89,5.6,2.8,5.6,5);
+          bevel([4.94,3.11,3.55,6.16,7.39,6.16,11.79,3.11,9.76,2.16],armor,.23,15);
+          wire([5.34,5.52,7.07,5.52,10.33,3.39],trim,.53);
+          eye(-11.65,4.16,.46,RED);
+          if(m===1) hazard(-2.77,4.16,5.24,.83,5);
+        });
+        bevel(mirror([-10.62,2.24,-8.63,3.91,6.54,3.91,11.66,2.18,12.25,0]),armor,.37,82);
+        sides(() => {
+          seam([-9.53,2.06,-8.23,3.14,6.39,3.14,10.3,1.87]);
+          rivets(-7.81,3.45,5.93,3.45,8,.14);
+          if(m>=2) conduit([-8.51,2.84,-1.12,2.84,1.24,2.14,7.17,2.14],apex?AMBER:trim,.29);
+        });
+        if(apex) {
+          panel(-10.15,-2.56,12.82,5.12,INK,.93,.22);
+          box(-9.53,-1.77,11.84,3.54,grad(0,-1.77,0,1.77,OXIDE,HOT,GOLD,WHITE,GOLD,HOT,OXIDE));
+          for(let j=0;j<8;j++) {
+            const x=-9.18+j*1.48;
+            sides(() => {
+              tube(x,1.49,.77,.91,BRASS);
+              box(x+.13,.76,.39,.85,AMBER);
+            });
+            tube(x+.14,0,.48,.97,BLACK);
+          }
+          conduit([-9.31,0,1.85,0],GOLD,.43);
+        } else {
+          panel(-9.78,-2.65,6.81,5.3,flank,.8,.21,21);
+          vent(-8.89,-1.93,4.98,3.86,7);
+          panel(-2.7,-2.57,4.47,5.14,armor,.71,.18,16);
+          sides(() => rivets(-2.13,1.97,1.17,1.97,3));
+          hazard(-1.98,-.55,2.91,1.1,3);
         }
         if(m===1) {
-          joint(2.02,0,2.5,STEEL);
-          hazard(5.74,-.64,3.46,1.28,3);
-        } else {
-          sides(() => conduit([-11,3.39,-5,3.39,-3.5,2.51,6,2.51,8,1.4],m===3?AMBER:OXIDE,.29));
-          if(m===3) {
-            panel(-11.61,-2.58,13.58,5.16,INK,.82,.21);
-            for(let i=0;i<8;i++) {
-              const x=-10.9+i*1.52;
-              tube(x,0,1.19,2.12,BRASS);
-              box(x+.15,-1.84,.78,3.68,grad(x,-2,x,2,HOT,GOLD,WHITE,AMBER,HOT));
-            }
-          }
+          panel(2.18,-2.73,5.71,5.46,flank,1.18,.24,22);
+          joint(5.02,0,2.22,STEEL);
+          sides(() => rivets(3.17,2.04,6.94,2.04,3));
+        } else joint(5.1,0,3.19,trim);
+        joint(11.68,0,2.7,IRON);
+      },15),
+      skirt:part(25,7.8,() => {
+        bevel([-11.98,-2.23,12.03,-2.23,9.14,1.42,-10.72,1.42],BLACK,.27);
+        if(apex) {
+          bevel([2.17,-1.29,11.79,-1.9,9.18,1.66,3.37,3.61,4.55,.97],flank,.27,22);
+          wire([4.16,3,8.93,1.24,10.95,-1.14],BRASS,.53);
+          conduit([4.89,2.12,8.48,.82],AMBER,.31);
         }
-      }),
-      skirt:part(26,11,() => {
-        if (m===3) {
-          bevel([-12.74,5.1,-10,-4.75,12,-4.75,7,.93,-3.3,2.13],BLACK,.33,39);
-          wire([-11,4,-3,1.56,6,.58,9.63,-2.31],BRASS,.6);
+        for(let j=0;j<5;j++) {
+          const x=-11.87+4.73*j;
+          bevel([x,-2.46,x+4.52,-2.46,x+3.75,.68,x+2.67,1.35,x-.12,1.04],armor,.23,17);
+          seam([x+.17,-1.64,x+4.03,-1.64]);
+          rivets(x+.44,.45,x+2.82,.71,3,.18);
+          if(j===0 || j===4) hazard(x+.39,-1.26,3.05,1.12,3);
         }
-        for (let i=0;i<5;i++) {
-          const x=-11.68+4.61*i;
-          bevel([x,-4.22,x+4.36,-4.22,x+3.81,.22,x+2.48,1.19,x-.4,.76],armor,.27,21);
-          seam([x+.12,-2.65,x+3.58,-2.65]);
-          rivets(x+.4,.03,x+2.66,.35,3);
-          if(i===0||i===4) hazard(x+.41,-2.23,3.12,1.15,3);
-        }
-        eye(10.37,-.41,.6,AMBER);
-        if(m===3) conduit([-10.51,3.44,-6.4,1.56,-1.1,1.2],AMBER,.36);
-      }),
-      neck:part(12,8,() => {
-        sides(() => tube(-5.63,2.28,11.2,.86));
-        for(let i=0;i<5;i++) panel(-5.2+2.06*i,-3.46,1.94,6.92,i%2?armor:IRON,.7,.26,6);
-        if(m===3) conduit([-5,0,5,0],AMBER,.82);
-      }),
-      head:part(13,12,() => {
-        bevel(mirror([-6.15,3.18,-4,5.59,2.47,5.32,5.98,3.08]),armor,.35,66);
+        eye(9.74,.54,.49,AMBER);
+      },15),
+      turret:walkerPart(12,7.4,() => {
+        joint(-2.17,0,3.32,IRON);
         sides(() => {
-          bevel([-5,2.36,1.37,1.66,4.44,3.48,2.1,5.09,-3,4.91],m===3?trim:IRON,.23,11);
-          vent(-3.59,3.09,3.44,1.23,5);
-          rivets(-2.74,2.44,.11,2.17,3);
-          eye(2.54,3.53,.62,AMBER);
+          tube(-1.48,1.08,7.24,.4,STEEL);
+          tube(4.42,1.08,1.32,.57,IRON);
+          tube(.1,1.08,2.7,.68,flank);
         });
-        panel(-4.86,-2.58,7.88,5.16,armor,1.02,.23,22);
-        wire([2.57,-3.79,4.61,-2,4.61,2,2.57,3.79],INK,1.66);
-        conduit([2.57,-3.79,4.61,-2,4.61,2,2.57,3.79],RED,.78);
-        wire([4.69,-1.19,4.69,1.19],GOLD,.34);
-        if(m===3) reactor(-1.64,0,2.08,AMBER);
-        else { seam([-3.53,-2,-2.68,0,-3.53,2]); box(-1.5,-.41,2.4,.82,CHALK); }
+        bevel(mirror([-5.17,1.04,-3.31,2.81,-.29,2.61,1.16,1.68]),armor,.21,27);
+        vent(-4.03,-1.2,1.48,2.4,3);
+        eye(-.91,0,.91,AMBER);
+        sides(() => wire([-3.36,2.21,-.42,2.08],trim,.29));
       }),
-      chin:part(10,3,() => {
-        g.translate(-4.8,0); barrel(9.4,1.18,m===3?BRASS:IRON);
-        if(m===3) conduit([1,0,8.7,0],AMBER,.51);
+      neck:part(10,7,() => {
+        sides(() => tube(-4.64,2.37,9.43,.65,SILVER));
+        tube(-4.93,0,9.84,2.35,BLACK);
+        for(let j=0;j<7;j++) {
+          const h=3.14-.36*sin(j*PI/6);
+          panel(-4.85+j*1.4,-h,1.05,h*2,j===0 || j===6?trim:IRON,.38,.2,3);
+        }
+        sides(() => conduit([-4.61,1.63,4.65,1.63],apex?AMBER:STEEL,.33));
+      },16),
+      head:part(12.4,11.8,() => {
+        bevel(mirror([-5.87,2.65,-3.79,5.13,1.72,5.23,5.77,2.8,5.77,0]),flank,.32,49);
+        sides(() => {
+          bevel([-5.03,2.29,.04,1.69,3.93,3.8,2.06,5.41,-2.66,5.18],armor,.22,15);
+          vent(-3.16,3.21,3.32,1.39,5);
+          panel(.58,3.09,2.67,2.05,apex?BRASS:IRON,.66,.17);
+          eye(2,4.12,.63,AMBER);
+        });
+        bevel(mirror([-4.82,1.44,-3.72,2.87,1.61,3.29,4.52,1.85,4.72,0]),armor,.28,31);
+        const slit=[2.39,-3.62,4.64,-2.04,4.94,0,4.64,2.04,2.39,3.62];
+        wire(slit,INK,1.98); conduit(slit,'#ec3821',.9);
+        wire([4.64,-1.76,4.91,0,4.64,1.76],GOLD,.45);
+        sides(() => {
+          wire([-.65,2.52,1.67,2.63,3.79,1.36],trim,.39);
+          rivets(-3.19,2.19,-1.34,2.33,3);
+        });
+        if(apex) reactor(-1.17,0,2.01,AMBER);
+        else {
+          seam([-3.33,-1.76,-2.34,0,-3.33,1.76]);
+          panel(-1.79,-1.31,3.6,2.62,flank,.56,.14);
+          box(-1.13,-.32,2.22,.64,CHALK);
+        }
+      },17),
+      chin:part(10,2.8,() => {
+        g.translate(-4.77,0); barrel(9.42,1.13,apex?BRASS:IRON);
+        if(apex) conduit([1,0,8.7,0],AMBER,.42);
+      },17),
+      rail:walkerPart(10,3.5,() => {
+        tube(-4.72,0,9.41,1.47,BLACK);
+        sides(() => {
+          tube(-4.52,1.07,9.16,.51,BRASS);
+          wire([-.74,.76,4.37,.76],HOT,.33);
+        });
+        conduit([-4.68,0,4.71,0],AMBER,.83);
       })
     };
   });
   function drawStrider(f) {
-    const { c,m,t,walk,aim,kick,shadow }=f, p=strider[m];
-    // Solve the two-link knee in the plane of each diagonal foot pair.
-    for(let s=-1;s<=1;s+=2) for(let end=-1;end<=1;end+=2) {
-      const phase=walk+(s*end>0?0:PI), lift=max(0,sin(phase));
-      const x=-3+end*8, y=s*5.8, X=x+end*3.38+cos(phase)*2.56, Y=s*(16.47-lift*1.32);
-      const dx=X-x, dy=Y-y, d=hypot(dx,dy), h=sqrt(max(0,6.95*6.95-d*d/4))/d;
-      const u=(x+X)/2+s*end*dy*h, v=(y+Y)/2-s*end*dx*h;
-      if(!shadow && abs(walk)>.005 && cos(phase)<-.6 && sin(phase)<0) {
-        const q=-sin(phase);
-        blit(c,dust,X-3-q*3,Y,phase,3+q*3,2+q,.58*(1-q));
-      }
-      put(f,pad,X,Y,s*end*.19,1+.09*lift);
-      link(f,piston,u,v,X,Y,10);
-      link(f,p.thigh,x,y,u,v,8.42);
-      if(m===3 && !shadow) {
-        add(c,.72); line(c,u,v,X,Y,AMBER,.26); c.restore();
-        led(f,u,v,2.22,AMBER);
-      }
+    const {c,m,t,kick,shadow,rollY,pitchX,bodyScale}=f, p=strider[m];
+    for(let j=0;j<4;j++) {
+      const leg=f.legs[j], {s,end,x,y,lift}=leg;
+      const hx=pitchX+leg.hipX*bodyScale, hy=rollY+leg.hipY*bodyScale;
+      // A folded leg still has a broad silhouette when seen from overhead.
+      // Extend the plates past both pins so they overlap through compression.
+      const kx=(hx+x)*.5+end*(3.35+1.12*lift), ky=s*9.59+.36*rollY;
+      plantFoot(f,p.foot,leg,0,1+.13*lift,.08);
+      link(f,p.shin,x-end*1.96,y,kx+end*1.84,ky,9.15);
+      link(f,p.thigh,hx-end*2.09,hy,kx+end*2.12,ky,9.28);
+      put(f,p.knee,kx,ky,atan2(ky-hy,kx-hx+end*4.21));
+      if(m===3) led(f,kx,ky,2.5,AMBER,.48+.32*lift);
     }
-    const bob=.28*sin(2*t)+.18*cos(2*walk);
-    local(c,0,bob);
+    local(c,pitchX,rollY,0,bodyScale);
     put(f,p.hull,-3,0,0,1,1,true);
     if(m>=2) {
       for(let s=-1;s<=1;s+=2) {
-        put(f,p.skirt,-3,8.24*s,0,1,s);
-        put(f,pod,-4.6,s*(7.94+.23*f.aux),s*.065,.97);
-        led(f,7.35,7.83*s,3,AMBER,beat(t*1.63+s*.15,.49));
+        put(f,p.skirt,-2.18,s*7.1,0,1,s);
+        put(f,pod,-3.16,s*6.82,0,.82);
+        led(f,7.56,s*7.64,2.93,AMBER,beat(t*1.63+s*.15,.49));
       }
-      if(!shadow) put(f,sensor,1,0,f.sec,1.19);
-      if(m===3) led(f,-8.3,0,8.2,AMBER,.63+.32*f.charge);
+      if(m===3 && !shadow) glow(c,-6.82,0,8.15,AMBER,.32+.29*f.charge,2.86);
     }
-    local(c,7,0,aim);
-    put(f,p.neck,3.46,0);
-    for(let s=-1;s<=1;s+=2) put(f,p.chin,13.08-1.38*kick,s*2.76);
-    if(m===3) put(f,p.chin,13.73-kick,0,0,1,1.34);
-    put(f,p.head,8.36-.43*kick,0,0,1,1,true);
+    local(c,collarX,0,f.aim);
+    put(f,p.neck,2.43,0);
+    for(let s=-1;s<=1;s+=2) put(f,p.chin,f.chinX-4.7,s*chinY);
+    if(m===3) put(f,p.rail,f.railX-4.71,0);
+    put(f,p.head,8.62-.43*kick,0,0,1,1,true);
     if(!shadow) {
-      led(f,12.76,0,4.83,HOT); lamp(f,13,0,0);
-      if(m===3) led(f,17,0,3+f.charge*4,AMBER,.75);
-      if(kick>.02) for(let s=-1;s<=1;s+=2) muzzle(c,17.8-1.38*kick,2.76*s,0,4.6,kick,t,AMBER);
+      led(f,13.45-.43*kick,0,4.16,HOT); lamp(f,13.57,0,0);
+      if(m===3) led(f,f.railX,0,2.53+f.charge*3.8,AMBER,.79);
+      if(kick>.02) for(let s=-1;s<=1;s+=2) muzzle(c,f.chinX,s*chinY,0,4.6,kick,t,AMBER);
     }
-    c.restore(); c.restore();
+    c.restore();
+    if(m>=2) {
+      local(c,dorsalX,0,f.sec);
+      put(f,p.turret,2.17-.32*f.aux,0);
+      c.restore();
+    }
+    c.restore();
   }
 
   // ── Valkyrie. Each impeller rotates inside its stationary armored duct.
@@ -972,106 +1115,300 @@
     }
   }
 
-  // ── Titan-X. The pelvis follows the ground track while the chest aims freely.
+  // ── Titan-X. Feet track the pelvis heading, shoulders turn on the waist ring.
+  function titanPose(f) {
+    const {walk,speed,tuck,t,hot}=f, march=speed*(1-tuck);
+    const support=cos(walk-.29*TAU), drive=cos(walk-.04*TAU)*march;
+    const heave=march*support*support+.17*(1-speed)*pulse(t*2.14);
+    f.shift=-.9*support*march;
+    f.torsoScale=1+.025*heave;
+    f.torsoAim=f.aim-.06*drive;
+    f.chestX=-.26*max(f.kick,f.aux)-.35*tuck;
+    for(let j=0;j<2;j++) {
+      const s=j?1:-1, leg=f.legs[j], u=frac((walk+(s>0?PI:0))/TAU);
+      const sw=max(0,(u-.58)/.42), lift=sin(sw*PI)*march;
+      const footX=u<.58?9.2-16*(u/.58):-6.8+16*sw*sw*(3-2*sw);
+      const idleX=s<0?3.5:-3.2, x=idleX+(footX-idleX)*speed;
+      leg.s=s; leg.u=u; leg.lift=lift;
+      leg.x=x+(-1.35*s-x)*tuck;
+      leg.y=s*(5.8-.2*speed-1.03*tuck);
+      leg.toe=s*.10*(1-speed)*(1-tuck);
+      // The arm opposing the advancing knee leads, with recoil taken first
+      // at the receiver and then by the elbow and shoulder suspension.
+      const k=s>0?f.kick:f.aux;
+      leg.sx=-3.16+.33*s*drive-.19*k;
+      leg.sy=s*(10.52+.78*hot);
+      leg.ex=6.38+s*(1.06*drive+.78*(1-speed)*(1-tuck))-.53*k-1.28*tuck;
+      leg.ey=s*(13.36+1.11*hot+.48*lift+.73*tuck);
+      leg.gunA=-s*(.103+.035*hot)+.039*drive;
+      leg.tip=13.51-1.47*k;
+      leg.podA=s*(.09+.67*hot);
+    }
+  }
   const titan = variants(m => {
-    const armor=skin[m], trim=edge[m];
+    const apex=m===3, armor=m===1?'#5b6b77':m===2?'#426580':'#202a3a';
+    const trim=apex?'#dba951':m===1?'#9daeb2':'#a6c1cf', inlay=apex?BRASS:IRON;
     return {
-      shin:part(14,7,() => {
-        tube(-6.77,0,13.32,1.76,STEEL);
-        bevel([-5.82,-2.97,1.1,-3.16,4.49,-1.64,4.49,1.64,1.1,3.16,-5.82,2.97],armor,.33,38);
-        joint(-4.16,0,2.29,trim);
-        vent(-1.35,-1.82,3.5,3.64,6);
-        if(m===3) sides(() => wire([-5,2.54,.18,2.54,3.58,1.35],CYAN,.39));
-      }),
-      torso:part(24,21,() => {
-        bevel(mirror([-11.51,5.27,-6,9.68,2.1,9.36,10.41,3.36]),BLACK,.36,66);
+      foot:walkerPart(12.8,7.6,() => {
+        bevel(mirror([-4.81,1.57,-2.71,3.16,3.37,3.39,5.36,2.14]),BLACK,.28,15);
+        panel(-5.14,-1.96,3.72,3.92,IRON,.72,.22,17);
         sides(() => {
-          tube(-11.73,5.37,12.24,2.74,IRON);
-          tube(-11.84,5.37,2.42,2.81,STEEL);
-          box(-11.83,3.3,.76,4.14,CYAN);
-          vent(-8.77,3.47,4.33,3.88,7);
-          bevel([-6.07,2,-5.49,7.01,-1.46,9.18,5.78,6.82,8.15,2.83],armor,.36,32);
-          conduit([-3.23,6.42,1.6,6.42,6.46,3.23],m===3?CYAN:trim,.47);
-          rivets(-1.93,7.71,2.95,7.04,4);
+          tube(-4.73,1.29,4.7,.51,STEEL);
+          for(let j=0;j<5;j++) panel(-2.66+j*.91,2.49,.68,.99,BLACK,.12,.09);
+          tube(1.12,1.61,3.22,1.28,IRON);
+          bevel([1.82,.21,5.46,.26,6.1,1.11,5.72,2.44,4.38,3.14,1.37,3.09],armor,.22,18);
+          seam([4.15,.58,4.64,1.64,4.13,2.71]);
+          if(apex) conduit([5.27,.73,5.64,1.26,5.29,2.21],CYAN,.29);
+          else wire([5.27,.73,5.64,1.26,5.29,2.21],trim,.36);
         });
-        bevel(mirror([-8.36,2.73,-3.33,5.56,3.45,5.04,9.21,2.43]),armor,.33,45);
-        if(m===3) reactor(-1.91,0,4.86,CYAN);
-        else { vent(-5.83,-2.56,5.05,5.12,7); eye(1.32,0,1.58,CYAN); }
+        bevel(mirror([-3.06,1.56,-1.29,2.92,1.18,2.93,2.91,1.71]),armor,.22,21);
+        joint(-.17,0,2.24,trim);
+        sides(() => rivets(-1.09,2.38,1.09,2.38,3));
       }),
-      breast:part(10,5,() => {
-        bevel([-4.87,-2.12,2.56,-1.86,4.81,.18,1.4,2.22,-3.2,1.67],armor,.3,19);
-        wire([-4.06,-1.46,2.23,-1.1,3.53,.1],BRASS,.49);
-        conduit([-2.76,.85,1.17,1.27,2.91,.44],CYAN,.32);
-      }),
-      helm:part(9,9,() => {
-        bevel(mirror([-4.27,2.07,-1.63,4.07,1.09,3.28,4.29,1.89]),armor,.32,26);
+      shin:part(12,5.6,() => {
+        tube(-5.71,0,11.43,1.51,SILVER);
+        tube(-5.66,0,4.6,1.98,BLACK);
+        tube(-2.37,0,.83,2.02,trim);
         sides(() => {
-          tube(-3.71,3.11,4.26,.69,trim);
-          joint(-1.9,2.86,.86,STEEL);
+          tube(-4.78,1.99,9.93,.41,STEEL);
+          panel(-5.64,1.48,3.56,1.15,armor,.31,.14);
+          if(apex) wire([-5.19,1.99,-2.45,1.99],CYAN,.26);
         });
-        panel(-3.62,-1.86,4.74,3.72,IRON,.71,.18,12);
-        wire([1,-2.83,2.57,0,1,2.83],INK,1.64);
-        conduit([1,-2.83,2.57,0,1,2.83],CYAN,.81);
+        bevel(mirror([-.15,1.43,1.47,2.52,4.94,2.37,5.76,.94]),armor,.27,21);
+        vent(1.83,-1.34,2.39,2.68,4);
+      },16),
+      thigh:walkerPart(13,6.3,() => {
+        tube(-6.16,0,12.34,2.34,IRON);
+        bevel(mirror([-6,1.78,-4.67,2.91,.38,2.91,5.82,1.82]),armor,.26,33);
+        panel(-4.61,-2.13,6.77,4.26,BLACK,.72,.2);
+        vent(-3.82,-1.48,4.82,2.96,6);
+        sides(() => {
+          tube(2.07,1.18,3.98,.78,trim);
+          wire([-4.36,2.48,.16,2.48,3.91,1.73],apex?CYAN:trim,.31);
+        });
       }),
-      shoulder:part(17,11,() => {
-        joint(-1,0,4.54,STEEL);
-        bevel([-7.89,-2.55,-3.46,-4.98,4.31,-4.54,8.02,-.74,5.68,4.23,-2.86,5.19,-7.99,2.15],
-          armor,.41,66);
-        bevel([-5.09,-2.98,3.46,-3.37,6.33,-.53,4.31,2.26,-3.32,3.42],m===3?BLACK:armor,.26,31);
-        wire([-4.8,3.69,4.84,3.01,7.2,-.58],trim,.59);
-        seam([-2,-2.9,-1,0,-2.79,2.33]); rivets(-.44,1.93,3.59,1.67,4);
-        if(m===1) { vent(-4.1,-1.71,3.71,3.21,6); box(2,-2,1.3,3.17,CHALK); }
-        else { hazard(-3.94,3.29,6.55,.97); eye(5.93,-.25,.76,CYAN); }
+      knee:walkerPart(7.3,6.8,() => {
+        bevel(mirror([-3.31,1.77,-1.73,3.11,1.4,2.84,3.39,1.29,3.39,0]),inlay,.24,12);
+        bevel(mirror([-2.11,1.42,-.61,2.51,1.07,2.32,3.16,.86]),armor,.24,18);
+        wire([.96,-1.94,2.37,0,.96,1.94],apex?CYAN:trim,.42);
+        joint(-1.28,0,1.23,STEEL);
       }),
-      rotary:part(18,7,() => {
-        for(let i=-2;i<=2;i++) tube(-7.32,i*.99,16.13,.49,i%2?STEEL:IRON);
-        tube(-8.82,0,7.3,3.16,armor);
-        for(let i=0;i<3;i++) tube(-2.93+i*4.95,0,1.19,2.88,trim);
-        hazard(-7.5,-.82,4,1.64,4);
-        if(m===3) sides(() => conduit([-7,2.2,-1,2.2,1.5,1.69,7,1.69],CYAN,.35));
-      })
+      pelvis:walkerPart(12,15,() => {
+        bevel(mirror([-5.55,2.76,-3.18,6.71,1.34,7.02,4.71,3.02]),BLACK,.31,24);
+        sides(() => {
+          panel(-3.27,2.47,6.62,4.77,armor,.88,.29,20);
+          joint(0,4.4,2.51,trim);
+          rivets(-1.76,6.62,1.74,6.62,4);
+        });
+        joint(0,0,4.97,STEEL);
+        ring(g,0,0,3.88,inlay,.42);
+      }),
+      torso:part(23,20,() => {
+        // Broad crossmember feeds the arms. The forward taper leaves both
+        // knee guards and the split toes visible below the chest.
+        bevel(mirror([-9.38,3.1,-5.08,8.18,-1.78,9.41,3.28,6.24,7.23,2.51]),BLACK,.35,39);
+        sides(() => {
+          joint(-2.02,7.26,2.51,trim);
+          tube(-10.84,3.86,10.76,2.21,IRON);
+          tube(-11.22,3.86,2.42,2.25,trim);
+          tube(-11.31,3.86,.96,1.87,BLACK);
+          box(-11.26,2.41,.43,2.9,CYAN);
+          bevel([-9.47,1.84,-9.1,5.92,-4.58,6.36,-2.51,4.94,-4.39,1.41],armor,.25,27);
+          vent(-8.63,2.49,3.37,2.85,5);
+          wire([-9.01,5.76,-5.29,6.04],trim,.42);
+          bevel([-5.93,3.09,-4.26,6.22,-.19,8.58,4.28,5.31,6.63,2.51,2.59,1.2],armor,.31,35);
+          bevel([-3.69,5.77,-.27,7.72,3.78,4.83,4.66,3.21,1.44,3.62],inlay,.19,11);
+          conduit([-2.56,5.59,-.31,6.84,2.94,4.64],apex?CYAN:trim,.38);
+          rivets(-2.21,6.94,-.46,7.93,3);
+        });
+        bevel(mirror([-8.53,1.37,-4.64,3.78,.72,4.48,5.17,2.52,6.47,0]),armor,.31,38);
+        if(apex) {
+          reactor(-1.85,0,3.82,CYAN);
+          sides(() => tube(-6.68,3.27,2.62,.58,BRASS));
+        } else {
+          panel(-7.64,-1.49,5.24,2.98,IRON,.58,.19,15);
+          vent(-7.03,-.93,3.83,1.86,6);
+          sides(() => {
+            bevel([-5.96,1.87,-2.38,3.39,1.26,3.23,2.95,1.39,-.25,1.44],armor,.19,13);
+            wire([-4.8,2.14,-1.89,2.82,.72,2.62],trim,.31);
+          });
+          if(m===2) reactor(-.07,0,2.38,CYAN,trim);
+          else { joint(-.06,0,2.13,trim); eye(.14,0,.91,CYAN); }
+        }
+      },16),
+      breast:part(9.5,4.3,() => {
+        bevel([-4.56,-1.67,2.65,-1.67,4.46,-.14,3.27,1.87,-2.93,1.52,-4.56,.7],armor,.24,22);
+        wire([-4.07,-1.16,2.47,-1.16,3.86,-.04],trim,.46);
+        conduit([-2.99,.74,1.54,1.14,2.77,.31],CYAN,.3);
+        rivets(-2.89,-.37,.23,-.37,4);
+      },17),
+      helm:part(9,8.6,() => {
+        bevel(mirror([-4.17,1.74,-2.69,3.41,.79,3.62,3.96,1.67,4.29,0]),BLACK,.29,19);
+        sides(() => {
+          bevel([-3.76,1.29,-3.36,3.23,-.72,4.01,1.97,2.89,2.81,1.27],armor,.19,12);
+          joint(-1.71,2.86,.97,trim);
+          wire([-.41,3.34,1.79,2.43],trim,.34);
+        });
+        bevel(mirror([-3.92,1.07,-2.18,2.26,.34,2.56,2.63,1.14,2.91,0]),armor,.24,26);
+        panel(-3.19,-.86,3.84,1.72,inlay,.43,.16,7);
+        seam([-2.58,0,-.17,0]);
+        const visor=[.76,-2.76,2.63,-1.32,3.12,0,2.63,1.32,.76,2.76];
+        wire(visor,INK,1.76); conduit(visor,CYAN,.8);
+        wire([2.51,-1.22,3,0,2.51,1.22],ICE,.38);
+      },19),
+      mount:walkerPart(8,7.7,() => {
+        panel(-3.84,-3.47,7.68,6.94,BLACK,1.36,.26,15);
+        sides(() => tube(-3.28,2.33,6.56,.91,STEEL));
+        joint(0,0,3.28,trim);
+      }),
+      shoulder:part(14.8,12.4,() => {
+        if(apex) {
+          bevel([-7.12,5.88,-5.89,-2.31,1.8,-3.08,5.91,.83,1.02,4.47],BLACK,.29,29);
+          wire([-6.48,5.14,.87,3.94,4.91,1.02],trim,.63);
+        }
+        bevel([-6.47,-1.81,-3.71,-4.32,2.15,-4.02,5.63,-1.32,4.39,2.76,.53,4.48,-4.41,4.48,-6.61,2.54],
+          armor,.36,41);
+        bevel([-5.86,-.96,-3.69,-3.79,.27,-3.39,2.59,-1.96,2.02,2.16,-3.64,3.76,-5.78,1.62],apex?BLACK:IRON,.22,17);
+        bevel([.61,-3.57,3.23,-3.13,5.23,-1.24,4.02,2.44,.31,3.94,1.65,.4],armor,.21,22);
+        wire([-4.64,3.45,.23,3.45,3.63,2.12,4.79,-1.19],trim,.52);
+        rivets(2.48,-2.43,4.29,-1.13,3,.16);
+        if(m===1) {
+          vent(-4.27,-2.11,4.35,4.13,6);
+          wire([1.54,-2.71,2.82,-.47,1.58,2.32],CHALK,.66);
+          hazard(-3.36,2.29,4.33,.76,4);
+        } else {
+          for(let j=0;j<3;j++) {
+            const x=-5.28+j*1.91;
+            bevel([x,-1.87,x+1.74,-2.36,x+2.61,2.37,x+.83,2.96],armor,.16,8);
+            wire([x+.73,2.14,x+2.29,1.67],trim,.28);
+          }
+          panel(-4.49,3.27,5.21,1.43,apex?BRASS:STEEL,.37,.15,12);
+          hazard(-3.85,3.54,4.07,.89,4);
+          hexPath(g,3.16,.34,1.42,PI/6); finish(INK,trim,.21);
+          eye(3.16,.34,.79,CYAN);
+          conduit([-3.51,-3.39,.53,-3.17,1.89,-2.41],CYAN,.29);
+        }
+      },16),
+      humerus:walkerPart(11,6.1,() => {
+        tube(-5.23,0,10.45,1.91,IRON);
+        sides(() => {
+          tube(-4.97,1.86,9.65,.69,SILVER);
+          tube(-5.08,1.86,5.82,.83,BLACK);
+        });
+        bevel(mirror([-4.59,2,-3.31,2.84,1.73,2.84,3.81,1.67,4.44,0]),armor,.26,27);
+        panel(-3.63,-1.75,5.98,3.5,inlay,.59,.19,10);
+        vent(-2.74,-1.13,4.28,2.26,5);
+        sides(() => {
+          rivets(-2.37,2.21,1.41,2.21,4,.15);
+          if(apex) wire([-1.33,1.55,1.94,1.55,3.29,.76],CYAN,.33);
+        });
+      }),
+      elbow:walkerPart(5.9,5.9,() => {
+        joint(0,0,2.76,trim);
+        radial(6,() => rivets(2.22,0,2.22,0,1,.19));
+        ring(g,0,0,1.83,apex?CYAN:BLACK,.26);
+      }),
+      gauntlet:walkerPart(10,7.7,() => {
+        bevel(mirror([-4.49,1.82,-1.93,3.37,3.14,3.08,4.64,1.71]),IRON,.26,21);
+        bevel(mirror([-2.36,1.88,.17,2.88,3.68,2.61,4.23,1.29]),armor,.21,21);
+        sides(() => {
+          tube(-1.67,2.65,4.83,.48,trim);
+          rivets(-.11,1.85,2.96,1.85,4);
+        });
+        if(apex) {
+          panel(-2.51,2.29,6.5,1.29,BRASS,.32,.13);
+          conduit([-1.94,2.91,3.41,2.91],CYAN,.5);
+          wire([1.12,-1.21,2.47,0,1.12,1.21],trim,.58);
+        } else hazard(-.92,-.81,4.41,1.62,4);
+      }),
+      rotary:part(14.4,6.3,() => {
+        tube(-6.97,0,8.13,2.92,BLACK);
+        for(let j=-2;j<=2;j++) tube(-2.73,j*.96,9.7,.46,j%2?STEEL:IRON);
+        for(let j=0;j<3;j++) {
+          const x=-1.92+3.76*j;
+          tube(x,0,1.03,2.76,trim);
+          tube(x+.34,0,.32,2.82,BLACK);
+        }
+        sides(() => conduit([-.79,1.54,1.46,1.54],CYAN,.29));
+        if(apex) conduit([-.64,0,6.39,0],CYAN,.27);
+      },17)
     };
   });
-  const fist = part(9,8,() => {
-    panel(-4.31,-3.47,6.66,6.94,IRON,1,.27,23);
-    for(let i=-1;i<=1;i++) panel(.67,i*2.32-1,3.51,2,STEEL,.55,.19);
-    joint(-1.65,0,1.89);
-  });
-  function drawTitan(f) {
-    const {c,t,m,shadow,walk,hot}=f, p=titan[m];
-    for(let s=-1;s<=1;s+=2) {
-      const a=walk+(s===1?PI:0), x=-12.53+3.76*cos(a), y=s*(8.18+1.23*sin(a));
-      put(f,pad,x,y,s*.18,1.56,1.38);
-      link(f,p.shin,x,y,1.8,s*3.23,11.2);
+  const fist = part(10,8.6,() => {
+    panel(-4.74,-3.52,7.81,7.04,BLACK,1,.27,23);
+    for(let j=-1;j<=1;j++) {
+      tube(-3.86,j*2.36,6.94,.97,STEEL);
+      panel(.1,j*2.47-1.12,4.46,2.24,STEEL,.55,.21,8);
+      seam([2.87,j*2.47-.86,2.87,j*2.47+.86]);
     }
-    local(c,0,0,f.aim);
-    for(let s=-1;s<=1;s+=2) {
-      const k=s>0?f.kick:f.aux, spread=hot*2.31;
-      exhaustIfLit(f,-11.44,s*5.37,PI+s*.14,(f.leap?19:4)+pulse(t*28)*2,4.55,f.leap?1:.29);
-      local(c,1,s*(11.23+spread),s*.09);
-      put(f,piston,3,0,0,1.44,1.32);
-      if(m===1 && s<0) put(f,fist,9.12,0);
-      else {
-        put(f,p.rotary,9.6-k*1.98,0);
-        if(!shadow) {
-          led(f,17.99,0,3.55,CYAN,.46+.56*k);
-          if(k>.01) muzzle(c,18.3-k*1.98,sin(t*51)*1.47,0,5.8,k,t,CYAN);
+    panel(-3.9,-3.12,4.37,6.24,IRON,.83,.22,19);
+    joint(-1.8,0,1.74);
+    hazard(-3.47,2.02,3.37,.69,3);
+  },16);
+  function drawTitan(f) {
+    const {c,t,m,shadow,hot,shift,tuck,charge}=f, p=titan[m];
+    for(let j=0;j<2;j++) {
+      const leg=f.legs[j], {s,x,y,lift}=leg;
+      const hipY=s*4.4+shift, kx=x*.36+3.35+3.35*lift-.78*tuck, ky=s*5.7+.39*shift;
+      plantFoot(f,p.foot,leg,leg.toe,1+.16*lift-.17*tuck,.09);
+      link(f,p.shin,x-1.78,y,kx+1.71,ky,11.25);
+      link(f,p.thigh,-1.98,hipY,kx+1.88,ky,12.04);
+      put(f,p.knee,kx,ky,s*.035,.86+.14*lift-.09*tuck);
+    }
+    put(f,p.pelvis,0,shift);
+    local(c,f.chestX,shift,f.torsoAim,f.torsoScale);
+    for(let j=0;j<2;j++) {
+      const {s,sx,sy,ex,ey,gunA,tip}=f.legs[j], k=s>0?f.kick:f.aux;
+      const plume=1.32+17.6*tuck+pulse(t*28+s)*(.73+1.44*tuck);
+      exhaustIfLit(f,-11.16,s*3.86,PI+s*.12,plume,3.77+1.37*tuck,.17+.83*tuck);
+      if(f.leap && !shadow) {
+        exhaust(c,-11.16,s*3.86,PI+s*.12,plume*.74,2.51,tuck);
+        flare(c,-11.16,s*3.86,4.32,ICE,tuck);
+      }
+      put(f,p.mount,sx,sy-s*2.65);
+      link(f,p.humerus,sx,sy,ex,ey,9.02);
+      local(c,ex,ey,gunA,1,s);
+      if(m===1 && s<0) put(f,fist,9.46+.31*sin(t*2.14),0);
+      else put(f,p.rotary,tip-6.97,0);
+      put(f,p.gauntlet,2.54,0,0,.88,1);
+      put(f,p.elbow,0,0,.36*k,.86);
+      if(!shadow && (m>1 || s>0)) {
+        const spin=sin(t*51+s)*1.53;
+        led(f,tip,spin,3.02,CYAN,.37+.56*k);
+        if(k>.01) muzzle(c,tip,spin,0,5.42,k,t,CYAN);
+        if(m===3) {
+          led(f,4.18,2.91,3.11,CYAN,.51+hot*.49);
+          const arc=max(hot,clamp(f.slash*5));
+          if(arc>.01 && s>0) {
+            laser(c,5.54,2.91,15.2,4.03,CYAN,.77,arc);
+            bolt(c,5.54,2.91,15.2,4.03,t,ICE,.26,arc);
+          }
         }
       }
-      const armorScale=m===1?.88:m===2?1:1.1;
-      put(f,p.shoulder,-1.21,0,0,armorScale,s*armorScale);
-      if(m>=2) put(f,pod,-2.71,s*(.21+2*hot),s*(.09+hot*.46),.93);
       c.restore();
     }
     put(f,p.torso,0,0,0,1,1,true);
-    if(m===3) for(let s=-1;s<=1;s+=2) {
-      put(f,p.breast,-2,s*(2.42+3.01*f.charge),s*f.charge*.36,1,s);
-      if(hot && !shadow) bolt(c,-2,0,2,s*14.82,t+s,CYAN,.51,.84);
+    for(let j=0;j<2;j++) {
+      const {s,sx,sy,podA}=f.legs[j], scale=m===1?.89:m===2?1:1.09;
+      put(f,p.shoulder,sx,sy,s*.042,scale,s*scale);
+      if(m>=2) {
+        local(c,sx-3.12,sy+s*.63,podA);
+        put(f,pod,2.57,0,0,.63);
+        c.restore();
+        led(f,sx+3.17*scale,sy+s*.47,2.84,CYAN,.5+.45*f.shield);
+      }
+      if(m===3) {
+        local(c,-6.36,s*3.27,s*.73*charge,1,s);
+        put(f,p.breast,4.38,-1.54);
+        c.restore();
+        if(hot && !shadow) bolt(c,-1.86,0,sx+3.42,sy+s*.47,t+s,CYAN,.38,.78*hot);
+      }
     }
-    put(f,p.helm,6.43,0,0,1,1,true);
+    put(f,p.helm,5.54,0,0,1,1,true);
     if(!shadow) {
-      led(f,8.54,1.61*sin(t*3),3.56,CYAN); lamp(f,9,0,0);
-      if(m===3) flare(c,-2,0,4.07+4.05*f.charge,CYAN,.48+.45*f.charge);
+      const scan=sin(t*2.61)*1.93;
+      led(f,8.63-.56*abs(scan),scan,3.15,CYAN); lamp(f,8.94,0,0);
+      if(m===3) flare(c,-1.85,0,3.12+3.56*charge,CYAN,.14+.74*charge);
     }
     c.restore();
   }
@@ -1597,12 +1934,10 @@
           else if(novaMode) nova(c,u,v,h,width,t,k);
           else plasma(c,finite(e.x2)?x:u+h*.16,finite(e.y2)?y:v-h,u,v,width,t,k,true);
         } else if(i===0) {
-          const S=paired?x:num(e.x,num(e.x1,f.mx)), T=paired?y:num(e.y,num(e.y1,f.my));
-          const d=max(.1,num(e.len,f.len||340)), width=max(.1,num(e.w,4.37));
-          const u=paired?X:num(e.x2,num(e.targetX,S+d*cos(a)));
-          const v=paired?Y:num(e.y2,num(e.targetY,T+d*sin(a)));
-          if(ground) trench(c,S,T,u,v,width,k);
-          else plasma(c,S,T,u,v,width,t,k);
+          siegeEndpoint(f,e);
+          const width=max(.1,num(e.w,4.37));
+          if(ground) trench(c,f.mx,f.my,f.bx,f.by,width,k);
+          else plasma(c,f.mx,f.my,f.bx,f.by,width,t,k);
         } else if(!ground) laser(c,x,y,X,Y,col||f.col,w*1.41,k);
         return;
       }
@@ -1648,9 +1983,9 @@
     }
     if(sw.ionBeam) effect(f,sw.ionBeam,'ion',ground);
     if(f.i===0 && sw.sweepBeam) {
-      const b=sw.sweepBeam, x=num(b.x0,f.mx), y=num(b.y0,f.my), X=num(b.x1,x), Y=num(b.y1,y);
-      if(ground) trench(f.c,x,y,X,Y,5.2);
-      else plasma(f.c,x,y,X,Y,5.2,f.t);
+      siegeEndpoint(f,sw.sweepBeam);
+      if(ground) trench(f.c,f.mx,f.my,f.bx,f.by,5.2);
+      else plasma(f.c,f.mx,f.my,f.bx,f.by,5.2,f.t);
     }
     if(f.i===3 && f.hot && !f.hasNova && (f.m===3 || !f.hasIon)) {
       const {c,tx:x,ty:y,t}=f;
@@ -1660,11 +1995,20 @@
     }
   }
 
+  // Live beams may carry absolute simulation endpoints. Preserve their reach
+  // while attaching both the visible sweep and its lights to the rail socket.
+  function siegeEndpoint(f,b) {
+    const paired=finite(b.x0) && finite(b.y0);
+    const x=paired?b.x0:num(b.x,num(b.x1,f.mx)), y=paired?b.y0:num(b.y1,f.my);
+    const X=paired?b.x1:num(b.x2,b.targetX), Y=paired?b.y1:num(b.y2,b.targetY);
+    const d=finite(X) && finite(Y)?hypot(num(X)-num(x),num(Y)-num(y)):max(.1,num(b.len,f.len||340));
+    const a=f.rotation+f.aim;
+    f.bx=f.mx+d*cos(a); f.by=f.my+d*sin(a);
+  }
   function siege(f,ground) {
     if(f.i!==0 || !f.hot || !f.autoBeam) return;
-    const {c,aim,t}=f, x=7+(18.44-f.kick)*cos(aim),
-      y=.28*sin(2*t)+.18*cos(2*f.walk)+(18.44-f.kick)*sin(aim);
-    const len=f.len||340, X=x+cos(aim)*len, Y=y+sin(aim)*len;
+    const {c,aim,t,muzzleX:x,muzzleY:y}=f;
+    const len=(f.len||340)/(f.world && f.scale>0?f.scale:1), X=x+cos(aim)*len, Y=y+sin(aim)*len;
     const w=f.preview?2.3:4.07, k=f.preview?f.fire:1;
     if(ground) trench(c,x,y,X,Y,w,k);
     else plasma(c,x,y,X,Y,w,t,k);
@@ -1713,9 +2057,9 @@
     c.restore();
   }
 
-  const height=[7,19,3,0,8,10], shadowScale=[1,1.15,1,1,1.04,1.02];
+  const height=[7,19,3,0,8,10], shadowScale=[1,1.15,1,1,1.04,1.02], worldScale=[1.85,1.65,1.80,1.25,1.75,1.55];
   function position(f,sw) {
-    const {i,hull:a,t,enter}=f;
+    const {i,hull:a,enter}=f;
     f.x=num(sw.x); f.y=num(sw.y);
     f.tx=targetCoord(sw,'x','targetX','aimX',num(sw.novaBeams?.tx,f.x));
     f.ty=targetCoord(sw,'y','targetY','aimY',num(sw.novaBeams?.ty,f.y));
@@ -1725,11 +2069,12 @@
     f.lift=max(f.z,leap,drop);
     f.gx=f.x-cos(a)*d; f.gy=f.y-sin(a)*d;
     f.cx=f.gx; f.cy=f.gy-f.lift;
-    f.scale=i===5?.12+.88*enter:i===1?1+.24*q:1+.1*q;
+    f.scale=worldScale[i]*(i===5?.12+.88*enter:i===1?1+.24*q:1+.1*q);
     f.rotation=a+(i===5?q*q*PI*1.69:0);
-    const angle=f.rotation+f.aim, bob=.28*sin(2*t)+.18*cos(2*f.walk);
-    f.mx=f.cx+f.scale*(7*cos(a)-bob*sin(a)+(18.44-f.kick)*cos(angle));
-    f.my=f.cy+f.scale*(7*sin(a)+bob*cos(a)+(18.44-f.kick)*sin(angle));
+    if(i===0) {
+      f.mx=f.cx+f.scale*(f.muzzleX*cos(a)-f.muzzleY*sin(a));
+      f.my=f.cy+f.scale*(f.muzzleX*sin(a)+f.muzzleY*cos(a));
+    }
   }
   function shadowPass(f,x,y,a,sx,sy,k) {
     if(k<.004) return;
@@ -1777,13 +2122,13 @@
     }
   }
   function worldReticle(f,sw) {
-    const {c,t,m,tx,ty}=f, many=list(sw.reticle);
+    const {c,t,m,tx,ty}=f, many=list(sw.reticle), ws=worldScale[3];
     flyover(c,tx,ty,t);
     if(!many.length) {
-      reticle(c,tx,ty,clamp(num(sw.reticle?.r,21+2*m),1,250),m,t,unit(sw.reticle?.alpha,1));
+      reticle(c,tx,ty,clamp(num(sw.reticle?.r,(21+2*m)*ws),1,250),m,t,unit(sw.reticle?.alpha,1));
     } else for(let j=0;j<many.length;j++) {
       const r=many[j];
-      if(r) reticle(c,num(r.x,tx),num(r.y,ty),clamp(num(r.r,21+2*m),1,250),m,t,unit(r.alpha,1));
+      if(r) reticle(c,num(r.x,tx),num(r.y,ty),clamp(num(r.r,(21+2*m)*ws),1,250),m,t,unit(r.alpha,1));
     }
   }
   function drawWorldFX(c,sw,isNight) {
@@ -1807,12 +2152,12 @@
       if(i===0 && f.hot && f.autoBeam) {
         local(c,f.cx,f.cy,f.rotation,f.scale); siege(f,true); c.restore();
       }
-      const d=height[i]+f.lift, scale=shadowScale[i]*f.scale/(1+min(d,170)*.0031);
+      const d=height[i]*worldScale[i]+f.lift, scale=shadowScale[i]*f.scale/(1+min(d,170)*.0031);
       shadowPass(f,f.gx+d*.49,f.gy+d*.66,f.rotation,scale,scale,
         (.46-.13*f.night)*(.34+.66*f.enter)/(1+.012*f.lift));
       if(i===4 && f.shield>.01) {
-        glow(c,f.gx,f.gy,32,BLUE,f.shield*.39,24);
-        add(c,f.shield*.48); ring(c,f.gx,f.gy,26.9,CYAN,.48); c.restore();
+        glow(c,f.gx,f.gy,32*f.scale,BLUE,f.shield*.39,24*f.scale);
+        add(c,f.shield*.48); ring(c,f.gx,f.gy,26.9*f.scale,CYAN,.48*f.scale); c.restore();
       }
       local(c,f.cx,f.cy,f.rotation,f.scale);
       if(i===5) c.globalAlpha=alpha(c)*f.enter;
@@ -1833,7 +2178,7 @@
 
   // ── PBR submission. The engine consumes each record synchronously. Neither
   // pose normalization nor light selection constructs arrays or closures here.
-  const lightFrame = {}, lightPool = Array.from({length:6},() => ({
+  const lightFrame = walkerFrame(), lightPool = Array.from({length:6},() => ({
     x:0, y:0, r:0, col:'#ffffff', intensity:0, height:24
   }));
   let lightCount=0;
@@ -1862,6 +2207,9 @@
       emit(send,X,Y-23,51,CYAN,1.41,32);
     } else if(kind==='rod') {
       emit(send,X,Y,51,GOLD,1.97,12);
+    } else if(kind==='beam' && f.i===0) {
+      siegeEndpoint(f,e);
+      beamLights(send,f.mx,f.my,f.bx,f.by,AMBER);
     } else if(kind==='beam') {
       const a=num(e.ang,num(e.a,f.hull+f.aim)), d=max(0,num(e.len,f.len||340));
       beamLights(send,x,y,num(e.x2,num(e.targetX,x+d*cos(a))),num(e.y2,num(e.targetY,y+d*sin(a))),f.col);
@@ -1883,20 +2231,17 @@
     const a=f.hull+f.aim, hit=max(f.flash,f.kick,f.aux);
     emit(send,x,y,29+6*f.m+12*f.charge,f.col,.41+.15*f.m+.68*f.charge+.12*pulse(4*f.t),18+min(44,f.z));
     const beams=list(sw.beams), fx=list(sw.fx);
-    if(i===0 && sw.sweepBeam) {
-      const b=sw.sweepBeam;
-      beamLights(send,num(b.x0,f.mx),num(b.y0,f.my),num(b.x1,x),num(b.y1,y),AMBER);
-    } else if(i===0 && f.hot && !beams.length && !hasKind(fx,'beam')) {
-      const d=f.scale*(f.len||340);
-      beamLights(send,f.mx,f.my,f.mx+cos(a)*d,f.my+sin(a)*d,AMBER);
+    if(i===0 && (sw.sweepBeam || (f.hot && !beams.length && !hasKind(fx,'beam')))) {
+      siegeEndpoint(f,sw.sweepBeam || EMPTY);
+      beamLights(send,f.mx,f.my,f.bx,f.by,AMBER);
     }
     if(orbital && f.hot && f.m===3 && !hasKind(beams,'nova') && !hasKind(fx,'nova')) {
       emit(send,x,y,112,GOLD,2.82,28); emit(send,x,y,72,VIOLET,2.46,12);
     } else if(orbital && f.hot && !sw.ionBeam && !beams.length) emit(send,x,y,76,CYAN,2.2,19);
     if(i===4 && f.shield>.01) emit(send,x,y,61,CYAN,1.3*f.shield,21);
     if(hit>.01 && !orbital) {
-      const reach=i===2?28:19;
-      emit(send,i===0?f.mx:x+reach*cos(a),i===0?f.my:y+reach*sin(a),37,i===4?CYAN:GOLD,hit*2.11,14);
+      const reach=(i===2?28:19)*f.scale;
+      emit(send,i===0?f.mx:x+reach*cos(a),i===0?f.my:y+reach*sin(a),37*worldScale[i],i===4?CYAN:GOLD,hit*2.11,14);
     }
     if(i===5 || (i===1 && f.drones.length)) {
       const n=min(60,f.drones.length);
@@ -2101,21 +2446,34 @@
     }
   }
 
-  const previewRadius=[26,36,32,31,23,31];
+  const previewRadius=[28,36,32,31,25,31];
   function showcasePose(f,state,t,env) {
     const {i,m}=f;
     f.preview=true; f.t=t; f.fire=env; f.hot=m===3?env:0;
     f.charge=m===3?.24+.15*pulse(t*1.68)+.61*env:env;
     f.light=.78+.14*pulse(t*3.3)+.15*env;
-    f.aim=sin(t*(env?1.61:.72))*(i===0?.27:.22);
+    f.aim=sin(t*(env?1.61:.72))*.22;
     f.sec=sin(t*1.29)*.43;
-    f.walk=i===0?t*(env?4.96:.34):i===2?t*(env?4.3:.24):i===4?.55+.14*sin(t*1.71):0;
+    f.walk=i===2?t*(env?4.3:.24):0;
     f.lock=f.hot; f.shield=i===4 && m>=2?env*.87:0;
-    f.kick=env*(i===4?.51+.49*beat(t*13,.87):i===2?beat(t*1.21,.46):beat(t*4.3,.63));
-    f.aux=env*(i===4?.51+.49*beat(t*13+.5,.87):i===2 && m>1?.71+.24*sin(t*5):beat(t*6.7+.18,.72));
+    f.kick=env*(i===2?beat(t*1.21,.46):beat(t*4.3,.63));
+    f.aux=env*(i===2 && m>1?.71+.24*sin(t*5):beat(t*6.7+.18,.72));
+    if(i===0) {
+      f.speed=env; f.walk=env>0?t*3.8:0;
+      f.aim=sin(t*.72)*.16+env*sin(t*1.61)*.34;
+      f.sec=t*.51+env*sin(t*2.57)*.76;
+      striderPose(f);
+    } else if(i===4) {
+      f.speed=env; f.walk=env>0?t*5.2:0;
+      f.aim=sin(t*.71)*.075+env*sin(t*1.61)*.21;
+      f.kick=env*beat(t*6.5,.75);
+      f.aux=m>=2?env*beat(t*6.5+.5,.75):0;
+      titanPose(f);
+    }
     if(i===1 && m===1) f.kick=0;
     if(i===2 && m<2) f.aux=0;
-    f.len=34; f.autoBomb=true;
+    // Retract the showcase beam as the inspection camera moves back in.
+    f.len=i===0?2+20*env:34; f.autoBomb=true;
     return num(state?.turntableAng,num(state?.inspectAngle)+(i===3?-.28:i===4?-.63:-.43)+.28*sin(t*.37)+.12*sin(t*.126));
   }
   function showcaseFire(f,turn) {
@@ -2123,20 +2481,22 @@
     if(fire<=0) return;
     c.save(); c.globalAlpha=alpha(c)*fire;
     if(i===0) {
-      local(c,7,0,aim);
+      local(c,f.pitchX,f.rollY,0,f.bodyScale);
+      local(c,collarX,0,aim);
       for(let s=-1;s<=1;s+=2) {
-        const q=frac(t*5.36+s*.16), x=18+q*16;
-        laser(c,x,s*2.76,x+6.14,s*(2.76+q),GOLD,.41,1-q);
+        const q=frac(t*5.36+s*.16), x=f.chinX+q*16*fire;
+        laser(c,x,s*chinY,x+2+4*fire,s*chinY,GOLD,.41,1-q);
       }
       c.restore();
       if(m>1) {
-        local(c,1,0,f.sec);
-        const q=frac(t*7.65);
-        muzzle(c,4,0,0,3.17,1-q,t,AMBER);
-        laser(c,6+q*20,0,12+q*20,-.41,GOLD,.32,1-q);
+        local(c,dorsalX,0,f.sec);
+        const q=frac(t*7.65), x=7.93-.32*f.aux, y=q<.5?-1.08:1.08;
+        muzzle(c,x,y,0,3.17,1-q,t,AMBER);
+        laser(c,x+q*16,y,x+5+q*16,y,GOLD,.32,1-q);
         c.restore();
-        for(let s=-1;s<=1;s+=2) missile(c,-4.6,s*8,s*.66,35,frac(t*1.41+s*.17),t,1,AMBER);
+        for(let s=-1;s<=1;s+=2) missile(c,-3.16,s*6.82,s*.66,35,frac(t*1.41+s*.17),t,1,AMBER);
       }
+      c.restore();
     } else if(i===1) {
       for(let s=-1;s<=1;s+=2) {
         const q=frac(t*2.4+s*.23);
@@ -2175,12 +2535,15 @@
       if(m===3) nova(c,u,y,35,2.51,t);
       c.restore();
     } else if(i===4) {
-      local(c,0,0,aim);
-      for(let s=-1;s<=1;s+=2) {
-        if(s===-1 && m===1) continue;
-        const y=s*(12.81+2.31*f.hot), q=frac(t*9.1+s*.17);
-        laser(c,18+q*11,y,23+q*13,y+q*s,s<0?AMBER:CYAN,.66,1-q*.52);
-        if(m>=2) missile(c,-2,s*12.71,s*.57,26,frac(t*2.22+s*.29),t,.92,HOT);
+      local(c,f.chestX,f.shift,f.torsoAim,f.torsoScale);
+      for(let j=0;j<2;j++) {
+        const {s,sx,sy,ex,ey,gunA,tip,podA}=f.legs[j];
+        if(s<0 && m===1) continue;
+        const q=frac(t*6.5+(s<0?.5:0)), x=tip+q*(3+7*fire);
+        local(c,ex,ey,gunA);
+        laser(c,x,0,x+3+q*2,0,CYAN,.59,1-q*.63);
+        c.restore();
+        if(m>=2) missile(c,sx-3.12,sy+s*.63,podA,29,frac(t*2.22+s*.29),t,.92,HOT);
       }
       c.restore();
     } else if(m>=2) {
