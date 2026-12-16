@@ -2432,7 +2432,7 @@
   function supply(c,kind,t) {
     const m=drops[kind], pulse=.5+.5*sin(t*4), ring=sprite(m.ring), pack=sprite(m.box,26);
     const q=(1.75+pulse*.2)*7/13.37;
-    c.save(); c.scale(q,q); c.globalAlpha*=.25+pulse*.35; draw(c,ring); c.restore();
+    c.save(); c.scale(q,q); c.globalAlpha*=.18+pulse*.2; draw(c,ring); c.restore();
     const silk=sprite(miniChute);
     shade(c,silk,.71,1.02,.42); draw(c,silk);
     shade(c,pack,1.16,1.31,.61); draw(c,pack);
@@ -2444,13 +2444,13 @@
     const band=sprite(sheen), f=((t*.45)%1+1)%1;
     if(f<.35) {
       const x=f/.35*29-14.5, left=max(-7,x-8), right=min(7,x+8);
-      c.save(); c.globalCompositeOperation='lighter'; c.globalAlpha*=.63;
+      c.save(); c.globalCompositeOperation='lighter'; c.globalAlpha*=.28;
       c.drawImage(band.c,(left-x+band.ox)*band.b,2,(right-left)*band.b,14*band.b,left,-7,right-left,14);
       c.restore();
     }
     for(let d=-1;d<=1;d+=2) {
-      glow(c,m.col,0,d*4.21,4.71,1.6,.28+.62*pulse);
-      glow(c,white,0,d*4.21,3.46,.31,.46+.47*pulse);
+      glow(c,m.col,0,d*4.21,4.2,1.25,.14+.2*pulse);
+      glow(c,white,0,d*4.21,3.1,.24,.18+.16*pulse);
     }
     return pulse;
   }
@@ -2463,7 +2463,7 @@
     const h=7*cz, t=now()+item.x*.013;
     local(c,item.x,item.y,0,cz);
     const pulse=supply(c,kind,t); c.restore();
-    light(item.x,item.y,h*2.69,drops[kind].col,.21+.36*pulse);
+    if(!(api.isAAA&&api.isAAA())) light(item.x,item.y,h*2.4,drops[kind].col,.14+.16*pulse);
     return true;
   }
 

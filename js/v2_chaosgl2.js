@@ -619,9 +619,9 @@ void main() {
 
   // --- Additive / Emissive pass (single-batch premultiplied additive!) ---
   if (blendMode > 0.5 && blendMode < 1.5) {
-    vec3 hdr = safeHdr(albedoLin * alpha * (1.0 + emisBoost * 0.6));
+    vec3 hdr = safeHdr(albedoLin * alpha * (1.0 + emisBoost * 0.5));
     oScene = vec4(hdr * uHdrScale, 0.0);
-    oBloom = vec4(hdr * (0.55 + 0.35 * uNightK) * uHdrScale, 0.0);
+    oBloom = vec4(hdr * (0.35 + 0.20 * uNightK) * uHdrScale, 0.0);
     return;
   }
 
@@ -701,31 +701,32 @@ void main() {
   float farMask = smoothstep(uSightRad * 0.86, uSightRad * 1.06, dist0);
   vec3 amb = mix(uAmbCol, uFarAmbCol, farMask * uNightK);
 
-  // Ambient + subtle hemisphere bounce + lightning sky flash
-  vec3 skyBounce = mix(amb * 0.82, amb * 1.18, N.z * 0.5 + 0.5);
-  vec3 totalLit = diffColor * skyBounce * ao;
+  // Ambient + gentle hemisphere bounce + softened AO (grounded matte-military look, no shadow crush)
+  vec3 skyBounce = mix(amb * 0.90, amb * 1.10, N.z * 0.5 + 0.5);
+  float softAO = mix(0.74, 1.0, ao);
+  vec3 totalLit = diffColor * skyBounce * softAO;
   if (uLightning > 0.005) {
     vec3 lDir = normalize(vec3(-0.35, -0.45, 0.82));
     float lNdL = max(dot(N, lDir), 0.15);
-    totalLit += diffColor * vec3(0.75, 0.88, 1.15) * uLightning * (0.9 + 0.8 * lNdL);
+    totalLit += diffColor * vec3(0.78, 0.88, 1.08) * uLightning * (0.75 + 0.65 * lNdL);
     vec3 lH = normalize(lDir + V);
-    totalLit += F0 * pow(max(dot(N, lH), 1e-4), specPow) * specNorm * uLightning * 1.2;
+    totalLit += F0 * pow(max(dot(N, lH), 1e-4), specPow) * specNorm * uLightning * 0.85;
   }
 
   // Directional Sun / Moon lighting
   float NdL = max(dot(N, uSunDir), 0.0);
-  float wrapNdL = clamp((dot(N, uSunDir) + 0.25) / 1.25, 0.0, 1.0);
+  float wrapNdL = clamp((dot(N, uSunDir) + 0.30) / 1.30, 0.0, 1.0);
   vec3 Hsun = normalize(uSunDir + V);
   float NdH = max(dot(N, Hsun), 1e-4);
   float fresnel = omNV * omNV * omNV;
-  vec3 Fsun = F0 + (vec3(1.0) - F0) * fresnel * (1.0 - rough * 0.75);
-  vec3 sunSpec = Fsun * pow(NdH, specPow) * specNorm * NdL * (0.55 + 0.55 * wet);
-  totalLit += (diffColor * wrapNdL + sunSpec) * uSunCol * mix(1.0, 0.35, farMask * uNightK);
+  vec3 Fsun = F0 + (vec3(1.0) - F0) * fresnel * (1.0 - rough * 0.78);
+  vec3 sunSpec = Fsun * pow(NdH, specPow) * specNorm * NdL * (0.45 + 0.50 * wet);
+  totalLit += (diffColor * wrapNdL + sunSpec) * uSunCol * mix(1.0, 0.45, farMask * uNightK);
 
-  // Rim highlight on units/vehicles/aircraft/bosses for crisp figure-ground pop
+  // Subtle rim highlight on units/vehicles/aircraft/bosses (natural matte definition, no harsh halo)
   if (matClass >= 1.5 && matClass <= 5.5) {
-    float rim = pow(max(1e-4, omNV), 2.4) * (0.28 + 0.35 * (1.0 - rough));
-    totalLit += (uSunCol * 0.45 + amb * 0.4) * F0 * rim * 1.8;
+    float rim = pow(max(1e-4, omNV), 2.4) * (0.24 + 0.30 * (1.0 - rough));
+    totalLit += (uSunCol * 0.40 + amb * 0.35) * F0 * rim * 0.55;
   }
 
   // ==================== 8x4 TILE-CULLED MULTI-LIGHT LOOP (UP TO 96) ====================
@@ -758,14 +759,14 @@ void main() {
     }
   }
 
-  // Self-emissive contribution (LEDs, hot cores, glowing vents, barrel heat)
-  float emisTotal = clamp(bakedEmis + emisBoost * 0.25, 0.0, 3.0);
-  vec3 emisCol = albedoLin * emisTotal * (1.6 + 1.1 * uNightK);
+  // Self-emissive contribution (LEDs, hot cores, glowing vents, barrel heat — natural restrained intensity)
+  float emisTotal = clamp(bakedEmis + emisBoost * 0.22, 0.0, 2.6);
+  vec3 emisCol = albedoLin * emisTotal * (1.15 + 0.55 * uNightK);
   totalLit = safeHdr(totalLit + emisCol);
 
   // Write premultiplied HDR scene + high-threshold selective bloom (NEVER blooms normal terrain/walls/hulls!)
   oScene = vec4(totalLit * alpha * uHdrScale, alpha);
-  vec3 bright = safeHdr(max(totalLit - vec3(1.55), vec3(0.0)) * 0.50 + emisCol * step(0.28, emisTotal) * 0.58 + dynSpecBloom * 0.55);
+  vec3 bright = safeHdr(max(totalLit - vec3(1.75), vec3(0.0)) * 0.42 + emisCol * step(0.32, emisTotal) * 0.38 + dynSpecBloom * 0.36);
   oBloom = vec4(bright * alpha * uHdrScale, alpha * 0.85);
 }`;
 
@@ -951,8 +952,37 @@ uniform float uNightK;
 in vec2 vUV;
 out vec4 oColor;
 
-vec3 aces(vec3 x) {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+// Natural AgX-inspired filmic tonemapper: neutral shadow toe (zero shadow crush),
+// smooth highlight rolloff desaturating extreme HDR peaks cleanly toward warm-white,
+// and natural military-grounded chroma calibration for wide-gamut OLED displays.
+vec3 tonemapNatural(vec3 x, float nightK) {
+  x = max(x, vec3(0.0));
+  // Subtle AgX-style gamut inset (exact row-sum = 1.0, neutral white preserved)
+  const mat3 INSET = mat3(
+    0.865, 0.065, 0.045,
+    0.085, 0.880, 0.075,
+    0.050, 0.055, 0.880
+  );
+  const mat3 OUTSET = mat3(
+     1.1673, -0.0829, -0.0526,
+    -0.1077,  1.1501, -0.0925,
+    -0.0596, -0.0672,  1.1451
+  );
+  vec3 v = INSET * x;
+  // Smooth neutral-toe rational filmic curve: preserves natural shadows without crushing blacks
+  vec3 num = v * (v * 1.35 + 1.05);
+  vec3 den = v * (v * 1.35 + 1.32) + 0.68;
+  vec3 mapped = num / max(den, vec3(1e-5));
+  // Gentle optical highlight desaturation so intense explosions/beams roll smoothly to warm-white
+  float peak = max(v.r, max(v.g, v.b));
+  float desat = smoothstep(0.90, 4.5, peak) * 0.48;
+  float lm = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+  mapped = mix(mapped, vec3(lm), desat);
+  vec3 col = max(OUTSET * mapped, vec3(0.0));
+  // Natural filmic chroma restraint (~0.90 day / ~0.88 night — realistic earth, foliage, steel & wood)
+  float y = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = mix(vec3(y), col, mix(0.90, 0.88, nightK));
+  return clamp(col, 0.0, 1.0);
 }
 
 vec3 linToSrgb(vec3 x) {
@@ -1054,18 +1084,18 @@ void main() {
   vec3 bloom = safeTex(texture(uBloom, clamp(uv, bp, 1.0 - bp)).rgb) * uInvHdrScale;
   hdr += bloom * uBloomStr;
 
-  // Blast screen flash
-  hdr += max(uFlash, 0.0) * vec3(1.15, 0.98, 0.78);
+  // Blast screen flash (restrained so bright blasts never blind)
+  hdr += max(uFlash, 0.0) * vec3(0.95, 0.86, 0.72);
 
-  // Filmic exposure + ACES tonemap
-  vec3 col = aces(hdr * mix(0.92, 1.04, uNightK));
+  // Natural AgX-inspired filmic tonemap (neutral shadow toe, smooth highlight rolloff)
+  vec3 col = tonemapNatural(hdr * mix(0.98, 1.02, uNightK), uNightK);
 
-  // Subtle warm-highlight / cool-shadow split grade
+  // Whisper-subtle natural warmth (~1% max; no heavy blue/orange split tint!)
   float y = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col *= mix(vec3(0.955, 0.982, 1.045), vec3(1.038, 1.008, 0.962), smoothstep(0.12, 0.86, y));
+  col *= mix(vec3(0.992, 0.996, 1.008), vec3(1.010, 1.003, 0.992), smoothstep(0.15, 0.85, y));
 
-  // Soft cinematic vignette
-  col *= 1.0 - clamp(uVig, 0.0, 1.0) * smoothstep(0.22, 2.05, r2);
+  // Gentle edge framing vignette (cut ~55% so edges never crush dark)
+  col *= 1.0 - clamp(uVig, 0.0, 1.0) * smoothstep(0.32, 2.15, r2);
 
   // Interleaved gradient noise film grain (zero banding)
   float grain = 0.0;
@@ -2887,7 +2917,7 @@ void main() {
     curSunDir[1] = sy / len;
     curSunDir[2] = sz / len;
 
-    // Smooth day / dawn / dusk / moonlit night color curves (linear HDR)
+    // Natural open-sky day / subtle golden hour / readable moonlit night color curves (linear HDR)
     const golden = Math.max(
       Math.max(0, 1 - Math.abs(h - 6.4) / 2.0),
       Math.max(0, 1 - Math.abs(h - 18.0) / 2.1)
@@ -2895,28 +2925,28 @@ void main() {
     const dayAmt = 1 - nk;
     const isIslandNight = !!(api.tw && api.tw().night);
 
-    // Directional radiance
-    const sunR = (0.95 * dayAmt + 0.35 * golden * dayAmt) + nk * (isIslandNight ? 0.24 : 0.19);
-    const sunG = (0.92 * dayAmt + 0.08 * golden * dayAmt) + nk * (isIslandNight ? 0.30 : 0.24);
-    const sunB = (0.86 * dayAmt - 0.18 * golden * dayAmt) + nk * (isIslandNight ? 0.44 : 0.38);
-    curSunCol[0] = Math.max(0.05, sunR);
-    curSunCol[1] = Math.max(0.05, sunG);
+    // Directional Sun / Moon radiance (~1.3:1 natural key-to-fill ratio at midday; subtle golden warmth)
+    const sunR = (0.68 * dayAmt + 0.13 * golden * dayAmt) + nk * (isIslandNight ? 0.21 : 0.18);
+    const sunG = (0.67 * dayAmt + 0.03 * golden * dayAmt) + nk * (isIslandNight ? 0.24 : 0.21);
+    const sunB = (0.63 * dayAmt - 0.08 * golden * dayAmt) + nk * (isIslandNight ? 0.30 : 0.27);
+    curSunCol[0] = Math.max(0.06, sunR);
+    curSunCol[1] = Math.max(0.06, sunG);
     curSunCol[2] = Math.max(0.08, sunB);
 
-    // Hemisphere ambient (inside sight ring)
-    curAmbCol[0] = (0.34 + 0.08 * golden) * dayAmt + nk * (isIslandNight ? 0.085 : 0.068);
-    curAmbCol[1] = (0.36 + 0.02 * golden) * dayAmt + nk * (isIslandNight ? 0.105 : 0.086);
-    curAmbCol[2] = (0.40 - 0.05 * golden) * dayAmt + nk * (isIslandNight ? 0.165 : 0.145);
+    // Open-sky hemisphere ambient (lifts shadows naturally in day; crisp readable moonlit night)
+    curAmbCol[0] = (0.52 + 0.035 * golden) * dayAmt + nk * (isIslandNight ? 0.180 : 0.155);
+    curAmbCol[1] = (0.54 + 0.010 * golden) * dayAmt + nk * (isIslandNight ? 0.200 : 0.175);
+    curAmbCol[2] = (0.56 - 0.025 * golden) * dayAmt + nk * (isIslandNight ? 0.245 : 0.215);
 
-    // Deep far-night ambient beyond sight()
-    curFarAmbCol[0] = curAmbCol[0] * 0.26;
-    curFarAmbCol[1] = curAmbCol[1] * 0.28;
-    curFarAmbCol[2] = curAmbCol[2] * 0.36;
+    // Readable far-night ambient beyond sight() (lifted from 0.26x -> 0.50x so night never crushes to black)
+    curFarAmbCol[0] = curAmbCol[0] * 0.50;
+    curFarAmbCol[1] = curAmbCol[1] * 0.52;
+    curFarAmbCol[2] = curAmbCol[2] * 0.56;
 
-    // Dawn / dusk atmospheric haze
-    curHazeStr = on ? (DN.haze || 0) * 0.09 : 0;
-    if (h > 12) { curHazeCol[0] = 1.0; curHazeCol[1] = 0.38; curHazeCol[2] = 0.12; }
-    else { curHazeCol[0] = 0.58; curHazeCol[1] = 0.62; curHazeCol[2] = 0.85; }
+    // Gentle dawn / dusk atmospheric haze (never oversaturated)
+    curHazeStr = on ? (DN.haze || 0) * 0.045 : 0;
+    if (h > 12) { curHazeCol[0] = 0.92; curHazeCol[1] = 0.52; curHazeCol[2] = 0.28; }
+    else { curHazeCol[0] = 0.66; curHazeCol[1] = 0.70; curHazeCol[2] = 0.84; }
   }
 
   function harvestSceneLights(api, G, DN, ph, wlv) {
@@ -2925,7 +2955,8 @@ void main() {
     _invTileW = TILE_COLS / Math.max(curResW, 1);
     _invTileH = TILE_ROWS / Math.max(curResH, 1);
     const nk = curNightK, lamp = curLamp, t = G.time || 0;
-    const nightBoost = 1.0 + nk * 0.95;
+    // Calibrated night light boost (prevents blinding neon blowouts on OLED at night!)
+    const nightBoost = 1.0 + nk * 0.32;
 
     // 1. Custom submitted lights (flat typed-array pool, zero object allocations!)
     for (let i = 0; i < customLightCount; i++) {
@@ -3028,29 +3059,29 @@ void main() {
       }
     }
 
-    // 6. Night / Dusk Fort Lights, Sweeping Searchlights, Vehicle Headlights & Crate Beacons
+    // 6. Night / Dusk Fort Lights, Sweeping Searchlights, Vehicle Headlights & Soft Crate Puddles
     if (lamp > 0.02) {
-      // Warm fort courtyard sodium lamps
-      addLightInternal(0, 0, ph * 1.65 + 48, 1.15, 0.68, 0.28, 1.1 * lamp, 0, 0, -2, -1, 34);
+      // Natural warm tungsten fort courtyard lamps (never blows out floor planks)
+      addLightInternal(0, 0, ph * 1.65 + 48, 1.05, 0.82, 0.52, 0.52 * lamp, 0, 0, -2, -1, 34);
       if (wlv) {
         for (let i = 0; i < 4; i++) {
           const sx = (i & 1) ? 1 : -1, sy = (i & 2) ? 1 : -1;
-          addLightInternal(sx * ph * 0.68, sy * ph * 0.68, ph * 0.85 + 24, 1.18, 0.66, 0.26, 0.95 * lamp, 0, 0, -2, -1, 26);
+          addLightInternal(sx * ph * 0.68, sy * ph * 0.68, ph * 0.85 + 24, 1.05, 0.80, 0.50, 0.36 * lamp, 0, 0, -2, -1, 26);
         }
       }
       if (G.depot && !G.depot.dead) {
-        addLightInternal(G.depot.x, G.depot.y, 105, 1.1, 0.72, 0.34, 1.05 * lamp, 0, 0, -2, -1, 26);
+        addLightInternal(G.depot.x, G.depot.y, 105, 1.04, 0.82, 0.54, 0.48 * lamp, 0, 0, -2, -1, 26);
       }
 
-      // 4 Sweeping Fort Corner Searchlights (real directional spotlight cones!)
+      // 4 Sweeping Fort Corner Searchlights (crisp, natural directional beams)
       const beams = (typeof global.dnBeams === 'function' && DN) ? global.dnBeams(DN.beams) : [];
       for (let i = 0; i < beams.length; i++) {
         const b = beams[i];
         const ox = b[0], oy = b[1], ang = b[2], len = b[3];
         const dx = Math.cos(ang), dy = Math.sin(ang);
-        addLightInternal(ox, oy, len * 1.12, 0.88, 0.94, 1.12, 2.35 * lamp, dx, dy, 0.915, 0.975, 28);
-        // Ground bounce spot pool at searchlight terminus
-        addLightInternal(ox + dx * len * 0.88, oy + dy * len * 0.88, len * 0.26, 0.85, 0.92, 1.1, 1.15 * lamp, 0, 0, -2, -1, 16);
+        addLightInternal(ox, oy, len * 1.12, 0.90, 0.94, 1.04, 1.35 * lamp, dx, dy, 0.915, 0.975, 28);
+        // Subtle ground bounce pool at searchlight terminus
+        addLightInternal(ox + dx * len * 0.88, oy + dy * len * 0.88, len * 0.25, 0.88, 0.92, 1.02, 0.55 * lamp, 0, 0, -2, -1, 16);
       }
 
       // Vehicle headlight spot cones (enemy armor + friendly trucks/APCs/tanks)
@@ -3060,7 +3091,7 @@ void main() {
         const vx = rg[0], vy = rg[1], a = rg[2], fr = rg[3], tint = rg[5], bl = rg[6];
         const dx = Math.cos(a), dy = Math.sin(a);
         parseRgbCsv(tint, _tmpCol);
-        addLightInternal(vx + dx * fr, vy + dy * fr, bl * 1.25, _tmpCol[0] * 1.1, _tmpCol[1] * 1.1, _tmpCol[2] * 1.1, 1.95 * lamp, dx, dy, 0.76, 0.92, 14);
+        addLightInternal(vx + dx * fr, vy + dy * fr, bl * 1.2, _tmpCol[0], _tmpCol[1], _tmpCol[2], 1.18 * lamp, dx, dy, 0.76, 0.92, 14);
       }
 
       // Helicopter nose spotlights
@@ -3068,20 +3099,20 @@ void main() {
         const u = G.units[i];
         if (u.k === 'heli') {
           const a = u.gun != null ? u.gun : u.ang;
-          addLightInternal(u.x + Math.cos(a) * 44, u.y + Math.sin(a) * 44, 58, 0.78, 0.92, 1.12, 1.4 * lamp, 0, 0, -2, -1, 22);
+          addLightInternal(u.x + Math.cos(a) * 44, u.y + Math.sin(a) * 44, 58, 0.82, 0.92, 1.05, 0.85 * lamp, 0, 0, -2, -1, 22);
         }
       }
 
-      // Supply crate LED beacons (zero array allocations)
+      // Soft local supply crate ground puddle (muted color, zero blinding glare!)
       for (let i = 0; i < G.crates.length && lightCount < MAX_LIGHTS; i++) {
         const c = G.crates[i];
-        const pulse = 0.65 + 0.35 * Math.sin(t * 5 + c.x);
-        let cr = 1.2, cg = 0.95, cb = 0.35;
-        if (c.k === 'ammo') { cr = 1.2; cg = 0.35; cb = 0.2; }
-        else if (c.k === 'fix') { cr = 0.3; cg = 1.15; cb = 0.45; }
-        else if (c.k === 'intel') { cr = 0.3; cg = 0.75; cb = 1.2; }
-        else if (c.k === 'strike') { cr = 1.25; cg = 0.55; cb = 0.15; }
-        addLightInternal(c.x, c.y, 44, cr, cg, cb, 1.15 * lamp * pulse, 0, 0, -2, -1, 12);
+        const pulse = 0.72 + 0.28 * Math.sin(t * 4.5 + c.x);
+        let cr = 0.72, cg = 0.62, cb = 0.32;
+        if (c.k === 'ammo') { cr = 0.72; cg = 0.30; cb = 0.22; }
+        else if (c.k === 'fix') { cr = 0.26; cg = 0.68; cb = 0.34; }
+        else if (c.k === 'intel') { cr = 0.28; cg = 0.52; cb = 0.72; }
+        else if (c.k === 'strike') { cr = 0.72; cg = 0.44; cb = 0.20; }
+        addLightInternal(c.x, c.y, 26, cr, cg, cb, 0.28 * lamp * pulse, 0, 0, -2, -1, 10);
       }
     }
 
@@ -3307,17 +3338,56 @@ void main() {
     if (typeof global.drawNades === 'function') global.drawNades();
     if (typeof global.drawEShots === 'function') global.drawEShots();
     if (typeof global.drawMslGlow === 'function') global.drawMslGlow();
-    if (typeof global.drawCrateBeacons === 'function') global.drawCrateBeacons();
+    // Clean, non-blinding AAA supply crate locator rings & pinpoint corner LEDs (replaces old 4-way additive drawCrateBeacons!)
+    renderAAACrateBeacons(G, DN);
 
     // 8. Subtle atmospheric glow halos for G.lights (real illumination comes from the tile-culled 96-light PBR UBO!)
     if (G.lights && G.lights.length) {
-      const la = 0.14 * (1 + 0.35 * curNightK);
+      const la = 0.11 * (1 + 0.18 * curNightK);
       for (let i = 0; i < G.lights.length; i++) {
         const l = G.lights[i];
         const col = parseRgbCsvObj(l.c, FALLBACK_FLASH_COL);
         const kk = l.life / (l.max || 0.1);
-        submitParticle(l.x, l.y, l.r * 0.46, 0, packRGBA(col, la * kk * kk), 'glow', 0, 0, 0.3);
+        submitParticle(l.x, l.y, l.r * 0.42, 0, packRGBA(col, la * kk * kk), 'glow', 0, 0, 0.2);
       }
+    }
+  }
+
+  // Tasteful tactical locator ring (BLEND_UNLIT, zero blinding bloom!) + 2 tiny pinpoint LEDs per supply crate
+  function renderAAACrateBeacons(G, DN) {
+    if (!G || !G.crates || !G.crates.length) return;
+    const s = curCamScale;
+    const t = curTime;
+    const ringW = Math.max(0.7, 1.05 / Math.max(0.35, s / Math.max(1, (V2.api && V2.api.dpr) || 1)));
+    for (let i = 0; i < G.crates.length; i++) {
+      const c = G.crates[i];
+      if (!c) continue;
+      // Skip crates still high in parachute descent if z > 8
+      const cz = c.z || 0;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 4.2 + c.x * 0.07);
+      let r = 235, g = 196, b = 88; // cash (warm amber-gold)
+      if (c.k === 'ammo') { r = 236; g = 104; b = 84; }
+      else if (c.k === 'fix') { r = 96; g = 216; b = 122; }
+      else if (c.k === 'intel') { r = 98; g = 180; b = 238; }
+      else if (c.k === 'strike') { r = 242; g = 142; b = 72; }
+
+      const px = curCamOffX + c.x * s;
+      const py = curCamOffY + (c.y - cz) * s;
+      // Crisp non-additive pulsing locator ring around landed crate
+      const ringR = 13.5 + pulse * 3.5;
+      const ringAlpha = (0.14 + 0.10 * pulse) * (cz > 12 ? 0.45 : 1.0);
+      pushInst(
+        s, 0, 0, s, px, py,
+        -ringR - ringW, -ringR - ringW, 2 * (ringR + ringW), 2 * (ringR + ringW),
+        ringR, ringW, 0, 0,
+        packRGBA4(r, g, b, ringAlpha), MODE_RING, BLEND_UNLIT, MAT_FX, 0.0, 0.16, 0, 0, 0
+      );
+      // 2 tiny crisp pinpoint LED indicator dots on opposite crate housing corners
+      const ledAlpha = 0.72 + 0.24 * pulse;
+      const ledCol = packRGBA4(r, g, b, ledAlpha);
+      const ledR = 1.45;
+      pushInst(s, 0, 0, s, px - 5.2 * s, py - 4.2 * s, -ledR, -ledR, ledR * 2, ledR * 2, 0, 0, 0, 0, ledCol, MODE_ELLIPSE, BLEND_UNLIT, MAT_FX, 0.18, 0.18, 0, 0, 0);
+      pushInst(s, 0, 0, s, px + 5.2 * s, py + 4.2 * s, -ledR, -ledR, ledR * 2, ledR * 2, 0, 0, 0, 0, ledCol, MODE_ELLIPSE, BLEND_UNLIT, MAT_FX, 0.18, 0.18, 0, 0, 0);
     }
   }
 
@@ -3328,18 +3398,18 @@ void main() {
     const s = curCamScale;
     const t = G.time || 0;
 
-    // 1. 4 Sweeping Fort Searchlight Volumetric Dust Shafts
+    // 1. 4 Sweeping Fort Searchlight Volumetric Dust Shafts (natural restrained optical cone)
     const beams = (DN && DN.beams) ? DN.beams : [];
     for (let i = 0; i < beams.length; i++) {
       const b = beams[i];
       const ox = b[0], oy = b[1], ang = b[2], len = b[3];
       const co = Math.cos(ang) * s, si = Math.sin(ang) * s;
-      const hw = len * 0.145;
+      const hw = len * 0.14;
       pushInst(co, si, -si, co, curCamOffX + ox * s, curCamOffY + oy * s,
         0, -hw, len, hw * 2, 0, 0, 1, 1,
-        packRGBA4(205, 226, 255, 0.21 * lamp), MODE_VOLCONE, BLEND_ADD, MAT_FX, 0.65, 0.4, 1.0, 0, 0);
-      // Bright lamp housing flare at tower corner
-      submitParticle(ox, oy, 8.5, 0, packRGBA4(240, 248, 255, 0.72 * lamp), 'glow', 0, 0, 1.4);
+        packRGBA4(212, 226, 246, 0.15 * lamp), MODE_VOLCONE, BLEND_ADD, MAT_FX, 0.32, 0.4, 1.0, 0, 0);
+      // Natural lamp housing flare at tower corner
+      submitParticle(ox, oy, 7.2, 0, packRGBA4(240, 246, 255, 0.48 * lamp), 'glow', 0, 0, 0.7);
     }
 
     // 2. Vehicle Headlight Volumetric Cones + Crisp Head/Tail Lamp Cores
@@ -3352,16 +3422,16 @@ void main() {
       const co = Math.cos(a), si = Math.sin(a);
       const fx = vx + co * fr, fy = vy + si * fr;
       const col = parseRgbCsvObj(tint, FALLBACK_RIG_COL);
-      const halfW = bl * 0.30;
+      const halfW = bl * 0.28;
       pushInst(co * s, si * s, -si * s, co * s, curCamOffX + fx * s, curCamOffY + fy * s,
         0, -halfW, bl, halfW * 2, 0, 0, 1, 1,
-        packRGBA(col, 0.17 * lamp * far), MODE_VOLCONE, BLEND_ADD, MAT_FX, 0.45, 0.15, 0.0, 0, 0);
+        packRGBA(col, 0.13 * lamp * far), MODE_VOLCONE, BLEND_ADD, MAT_FX, 0.25, 0.15, 0.0, 0, 0);
       // Twin headlight + taillight cores (zero array literal allocation)
       for (let sd = -1; sd <= 1; sd += 2) {
         const hx = vx + co * fr - si * hw0 * sd, hy = vy + si * fr + co * hw0 * sd;
         const tx = vx + co * rr - si * hw0 * sd, ty = vy + si * rr + co * hw0 * sd;
-        submitParticle(hx, hy, 3.6, 0, packRGBA(col, 0.72 * lamp * far), 'glow', 0, 0, 1.2);
-        submitParticle(tx, ty, 2.8, 0, packRGBA4(255, 48, 36, 0.72 * lamp * far), 'glow', 0, 0, 1.4);
+        submitParticle(hx, hy, 3.2, 0, packRGBA(col, 0.56 * lamp * far), 'glow', 0, 0, 0.65);
+        submitParticle(tx, ty, 2.5, 0, packRGBA4(245, 58, 46, 0.56 * lamp * far), 'glow', 0, 0, 0.75);
       }
     }
 
@@ -3644,16 +3714,17 @@ void main() {
     g.uniform4fv(pComp.u.uWaves, waveData);
     g.uniform4fv(pComp.u.uHeat, heatData);
     g.uniform1f(pComp.u.uInvHdrScale, hdrFloat ? 1.0 : 2.0);
-    // Crisp selective HDR bloom: tighter daytime mix so midtones stay tack-sharp
-    g.uniform1f(pComp.u.uBloomStr, doBloom ? (0.24 + 0.20 * curNightK) : 0.0);
+    // Restrained optical HDR bloom: clean halation on bright beams/explosions without midtone washout
+    g.uniform1f(pComp.u.uBloomStr, doBloom ? (0.12 + 0.09 * curNightK) : 0.0);
     g.uniform1f(pComp.u.uSharpness, aqLv < 3 ? 0.62 : 0.0);
 
     // Chroma only on heavy shock shakes (never blurs normal combat edges!)
     const shake = G.shake || 0;
     const chroma = shake > 5.0 ? Math.min(0.006, (shake - 5.0) * 0.0009) : 0.0;
     g.uniform1f(pComp.u.uChroma, aqLv < 2 ? chroma : 0.0);
-    g.uniform1f(pComp.u.uVig, (api.GFX && api.GFX.vig) ? (0.36 + 0.16 * curNightK) : 0.0);
-    g.uniform1f(pComp.u.uGrain, aqLv < 1 ? 0.016 : 0.0);
+    // Gentle edge vignette (~55% softer so screen edges never feel crushed/dark)
+    g.uniform1f(pComp.u.uVig, (api.GFX && api.GFX.vig) ? (0.16 + 0.08 * curNightK) : 0.0);
+    g.uniform1f(pComp.u.uGrain, aqLv < 1 ? 0.014 : 0.0);
     const blastFlash = ((G.hx && G.hx.flash) || 0) + (G.flashT ? Math.min(0.45, G.flashT * 0.85) : 0) + curLightning * 0.04;
     g.uniform1f(pComp.u.uFlash, blastFlash);
     g.uniform1f(pComp.u.uTime, curTime);
@@ -3813,7 +3884,8 @@ void main() {
       // 4. Base Structures (Runway, Apron, Helipads, Depot, Repair Yards) & Crates
       setMaterial(MAT_METAL, 0.1, 0.15, false);
       if (typeof global.drawBaseGround === 'function') global.drawBaseGround();
-      setMaterial(MAT_UNIT, 0.14, 0.35, false);
+      // Painted Pelican crate housing (subtle 0.04 emissive, not a glowing bulb!)
+      setMaterial(MAT_UNIT, 0.14, 0.04, false);
       if (typeof global.drawCrates === 'function') global.drawCrates();
 
       // 5. Enemies, Vehicle Wrecks, Corpses, Theater Bosses & Chutes
@@ -3952,7 +4024,7 @@ void main() {
 
   // ==================== PUBLIC MODULE API & HOOK WIRING ====================
   const chaosgl2 = {
-    version: '2.1.0',
+    version: '2.2.0',
     MAT_TERRAIN, MAT_FORT, MAT_UNIT, MAT_VEHICLE, MAT_AIRCRAFT, MAT_BOSS, MAT_FX, MAT_METAL,
     MODE_SPRITE, MODE_RECT, MODE_ELLIPSE, MODE_CAPSULE, MODE_RING, MODE_RIBBON, MODE_VOLCONE, MODE_FIREBALL, MODE_RADIAL, MODE_QUADPOLY,
     BLEND_PBR, BLEND_ADD, BLEND_SHADOW, BLEND_UNLIT,
