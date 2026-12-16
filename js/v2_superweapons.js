@@ -2125,19 +2125,51 @@
     const up = sw.up;
     const mult = sw.stats.dpsMult;
 
-    // Smoothly glide orbital targeting director over active clusters & compute crisp military target lockK
-    const cl = pickCluster(95, false);
-    const gx = cl ? cl.x : cos(sw.time * 0.45) * (ph + 95);
-    const gy = cl ? cl.y : sin(sw.time * 0.45) * (ph + 95);
-    sw.x = lerp(sw.x, gx, min(1, dt * (2.0 * sw.stats.speedMult)));
-    sw.y = lerp(sw.y, gy, min(1, dt * (2.0 * sw.stats.speedMult)));
-    sw.ang += 0.35 * dt;
+    // Deliberate, surgical military orbital targeting director with cluster-hold hysteresis & speed cap (never sprints!)
+    sw._archHoldT = max(0, (sw._archHoldT || 0) - dt);
+    const hasHold = Number.isFinite(sw._archGx) && Number.isFinite(sw._archGy);
+    let holdAlive = false;
+    if (hasHold && sw._archHoldT > 0 && Array.isArray(G.enemies)) {
+      for (let i = 0; i < G.enemies.length; i++) {
+        const e = G.enemies[i];
+        if (e && !e.dead && isTargetVisible(e) && hypot(e.x - sw._archGx, e.y - sw._archGy) <= 115) {
+          holdAlive = true;
+          break;
+        }
+      }
+    }
+    let hasCluster = holdAlive;
+    if (!holdAlive) {
+      const cl = pickCluster(95, false);
+      if (cl) {
+        sw._archGx = cl.x;
+        sw._archGy = cl.y;
+        sw._archHoldT = 2.0;
+        hasCluster = true;
+      } else {
+        sw._archGx = NaN;
+        sw._archGy = NaN;
+        sw._archHoldT = 0;
+      }
+    }
+    const gx = hasCluster ? sw._archGx : cos(sw.time * 0.18) * (ph + 92);
+    const gy = hasCluster ? sw._archGy : sin(sw.time * 0.18) * (ph + 92);
+    const dxG = gx - sw.x, dyG = gy - sw.y, distToGoal = hypot(dxG, dyG);
+    const maxSlew = 74 * Math.sqrt(max(0.5, sw.stats.speedMult));
+    if (distToGoal > 0.5) {
+      // Smooth ease-out approach with strict max velocity so reticle glides with orbital weight
+      const desiredSpd = min(maxSlew, distToGoal * 1.35);
+      const step = min(distToGoal, desiredSpd * dt);
+      sw.x += (dxG / distToGoal) * step;
+      sw.y += (dyG / distToGoal) * step;
+    }
+    sw.ang += 0.28 * dt;
 
-    const distToGoal = hypot(gx - sw.x, gy - sw.y);
-    const targetLock = cl
-      ? (distToGoal <= 32 ? 1.0 : clamp(1 - (distToGoal - 32) / 160, 0.25, 0.72))
+    const remDist = hypot(gx - sw.x, gy - sw.y);
+    const targetLock = hasCluster
+      ? (remDist <= 34 ? 1.0 : clamp(1 - (remDist - 34) / 150, 0.25, 0.78))
       : 0.35;
-    sw.lockK = lerp(sw.lockK || 0, targetLock, min(1, dt * (targetLock > (sw.lockK || 0) ? 3.8 : 4.6)));
+    sw.lockK = lerp(sw.lockK || 0, targetLock, min(1, dt * (targetLock > (sw.lockK || 0) ? 2.8 : 3.4)));
     if (!sw.reticle) {
       sw.reticle = { x: sw.x, y: sw.y, r: (21 + 2 * sw.mark) * 1.25, alpha: 1, lockK: sw.lockK };
     } else {
@@ -2200,9 +2232,13 @@
         if (!sw.ionBeam) {
           sw.ionBeam = { x: it.x, y: it.y, w: beamW, col: '#a855f7', core: '#f5d0fe' };
         } else {
-          const beamLerp = min(1, dt * 12);
-          sw.ionBeam.x = lerp(sw.ionBeam.x, it.x, beamLerp);
-          sw.ionBeam.y = lerp(sw.ionBeam.y, it.y, beamLerp);
+          const bdx = it.x - sw.ionBeam.x, bdy = it.y - sw.ionBeam.y, bd = hypot(bdx, bdy);
+          const maxBeamSpd = 145 * Math.sqrt(max(0.5, sw.stats.speedMult));
+          if (bd > 0.5) {
+            const bStep = min(bd, min(maxBeamSpd, bd * 4.5) * dt);
+            sw.ionBeam.x += (bdx / bd) * bStep;
+            sw.ionBeam.y += (bdy / bd) * bStep;
+          }
           sw.ionBeam.w = beamW;
         }
         sw.secCd -= dt;
