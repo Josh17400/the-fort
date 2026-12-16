@@ -1092,8 +1092,10 @@
       x: sx,
       y: sy,
       z,
+      vx: 0,
+      vy: 0,
       orb: startAng,
-      ang: startAng,
+      ang: (id === 'valkyrie' || id === 'hivemind') ? startAng + PI * 0.5 : startAng,
       legAng: (id === 'behemoth' || id === 'titanx') ? startAng : startAng + PI * 0.5,
       turretAng: startAng,
       secAng: startAng,
@@ -1102,7 +1104,10 @@
       scale: 1,
       speed: 0,
       stridePhase: 0,
+      trackL: 0,
+      trackR: 0,
       lastStepIdx: 0,
+      treadDustDist: 0,
       time: 0,
       life: stats.duration,
       maxLife: stats.duration,
@@ -1135,7 +1140,13 @@
       omegaData: null,
 
       // Chassis-specific dynamic visuals (read by v2_models_superweapons.js)
+      mk: stats.mark,
       lockedDown: false,
+      lockK: 0,
+      lockAnchorThud: false,
+      bombBayK: 0,
+      vlsFlash: 0,
+      launchFlash: 0,
       leaping: false,
       leapK: 0,
       leapFromX: sx,
@@ -1146,6 +1157,9 @@
       overdriveT: 0,
       ionTarget: null,
       ionBeam: null,
+      rods: [],
+      nanites: [],
+      reticle: id === 'archangel' ? { x: sx, y: sy, r: (21 + 2 * stats.mark) * 1.25, alpha: 1, lockK: 0.45 } : null,
       drones: [],
       pdBeams: [],
       sweepBeam: null,
@@ -1163,11 +1177,20 @@
           kind: 'interceptor',
           x: sx + cos(a) * 18,
           y: sy + sin(a) * 18,
+          vx: cos(a) * 170,
+          vy: sin(a) * 170,
           ang: a,
+          bank: 0,
           orb: a,
+          state: 'approach',
+          stateT: 0,
+          breakSide: (i % 2) ? 1 : -1,
           cd: 0.25 + i * 0.1,
           tgt: null,
-          fl: 0
+          fl: 0,
+          firing: false,
+          targetX: sx + cos(a) * 60,
+          targetY: sy + sin(a) * 60
         });
       }
     } else if (id === 'hivemind') {
@@ -1175,19 +1198,26 @@
       for (let i = 0; i < count; i++) {
         const a = (i / count) * TAU;
         const rr = 14 + (i % 5) * 7;
+        const spd = 145 + (i % 4) * 22;
+        const initAng = a + PI * 0.5;
         sw.drones.push({
           kind: 'swarm',
           x: sx + cos(a) * rr,
           y: sy + sin(a) * rr,
-          vx: 0,
-          vy: 0,
-          ang: a,
+          vx: cos(initAng) * spd * 0.7,
+          vy: sin(initAng) * spd * 0.7,
+          ang: initAng,
+          bank: 0,
           orb: a,
+          phase: i * 1.37,
           ring: 24 + (i % 6) * 12,
-          spd: 145 + (i % 4) * 22,
+          spd,
           cd: 0.15 + (i % 10) * 0.06,
           tgt: null,
-          fl: 0
+          fl: 0,
+          firing: false,
+          targetX: sx + cos(initAng) * 40,
+          targetY: sy + sin(initAng) * 40
         });
       }
     }
@@ -1273,6 +1303,16 @@
       api.feed(msg, sw.rgb, 'star');
     }
     if (api.tone) api.tone(320, 0.25, 'triangle', -160, 0.035);
+
+    if (sw.rods) sw.rods.length = 0;
+    if (sw.nanites) sw.nanites.length = 0;
+    sw.reticle = null;
+    sw.ionBeam = null;
+    sw.novaBeams = null;
+    sw.lockK = 0;
+    sw.bombBayK = 0;
+    sw.vlsFlash = 0;
+    sw.launchFlash = 0;
 
     G.sw.active = null;
     V2.emit('superwEnded', { id: sw.id, reason, kills: sw.kills | 0 });
@@ -1555,19 +1595,33 @@
     const mult = sw.stats.dpsMult;
     const orbitR = max(ph + 110, getVision() * 0.56);
 
-    // Wide smooth banking orbit
+    // Nose-aligned heavy aircraft kinematics along wide figure-8/elliptical patrol orbit (ZERO sideways slide!)
     const prevAng = sw.ang;
-    sw.orb += (0.28 * sw.stats.speedMult) * dt;
-    const rad = orbitR + sin(sw.orb * 2) * 32;
-    const nx = cos(sw.orb) * rad;
-    const ny = sin(sw.orb) * rad;
-    const moveA = atan2(ny - sw.y, nx - sw.x);
-    sw.x = lerp(sw.x, nx, min(1, dt * 4.5));
-    sw.y = lerp(sw.y, ny, min(1, dt * 4.5));
-    sw.ang = turnToward(sw.ang, moveA, 3.0 * dt);
+    sw.orb = wrapAng(sw.orb + (0.28 * sw.stats.speedMult) * dt);
+    const leadOrb = sw.orb + 0.45;
+    const rad = orbitR + sin(leadOrb * 2) * 32;
+    const wx = cos(leadOrb) * rad;
+    const wy = sin(leadOrb) * rad;
+    const desiredAng = atan2(wy - sw.y, wx - sw.x);
+    sw.ang = turnToward(sw.ang, desiredAng, 1.35 * sw.stats.speedMult * dt);
+
+    const cruiseSpd = max(58, orbitR * 0.34) * sw.stats.speedMult;
+    sw.x += cos(sw.ang) * cruiseSpd * dt;
+    sw.y += sin(sw.ang) * cruiseSpd * dt;
+    sw.speed = 1;
     sw.turretAng = sw.ang;
-    const turnRate = wrapAng(sw.ang - prevAng) / max(0.001, dt);
-    sw.bank = lerp(sw.bank, clamp(turnRate * 0.9 + 0.25, -0.85, 0.85), min(1, dt * 5));
+
+    // Smooth roll bank directly proportional to real yaw turn rate
+    const yawRate = wrapAng(sw.ang - prevAng) / max(0.001, dt);
+    const targetBank = clamp(yawRate * 0.58, -0.85, 0.85);
+    sw.bank += (targetBank - sw.bank) * min(1, dt * 4.8);
+
+    // Smooth bomb-bay door open/close during Skyfire Barrage
+    if (sw.omegaActiveT > 0) {
+      sw.bombBayK = min(1, (sw.bombBayK || 0) + dt * 3.5);
+    } else {
+      sw.bombBayK = max(0, (sw.bombBayK || 0) - dt * 2.2);
+    }
 
     // Decay PD laser beams
     for (let i = sw.pdBeams.length - 1; i >= 0; i--) {
@@ -1583,6 +1637,7 @@
         sw.priCd = max(0.10, 0.26 - up.fire * 0.015);
         sw.altSide = 1 - sw.altSide;
         const side = sw.altSide ? 1 : -1;
+        if (side < 0) sw.recoilL = max(sw.recoilL, 0.45); else sw.recoilR = max(sw.recoilR, 0.45);
         sw.fl = 0.8;
         const mx = sw.x - sin(sw.ang) * 14 * side;
         const my = sw.y + cos(sw.ang) * 14 * side;
@@ -1596,18 +1651,24 @@
       }
     }
 
-    // Secondary Tier 1 (sec >= 2): Twin 105mm Broadside Explosions
+    // Secondary Tier 1 (sec >= 2): Twin 105mm Port/Starboard Wing Broadside Explosions
     sw.secCd -= dt;
     if (up.sec >= 2 && sw.secCd <= 0) {
       const cl = pickCluster(65, false);
       if (cl) {
         sw.secCd = max(1.05, 2.35 - up.sec * 0.12);
+        sw.recoilL = 1;
+        sw.recoilR = 1;
         sw.recoil = 1;
         const dmg = refHp * (1.15 + up.sec * 0.14) * mult;
+        const ca = cos(sw.ang), sa = sin(sw.ang);
         for (let b = 0; b < 2; b++) {
+          const wingSide = b === 0 ? -1 : 1;
+          const bx0 = sw.x + ca * 6 - sa * 26 * wingSide;
+          const by0 = sw.y + sa * 6 + ca * 26 * wingSide;
           const tx = cl.x + (b ? 14 : -14) + (Math.random() - 0.5) * 14;
           const ty = cl.y + (Math.random() - 0.5) * 16;
-          pushBolt(sw.x, sw.y, tx, ty, '#7dd3fc', '#ffffff', 3.4, 0.18);
+          pushBolt(bx0, by0, tx, ty, '#7dd3fc', '#ffffff', 3.4, 0.18);
           swSplash(tx, ty, 54 + up.sec * 3, dmg, { pen: 1, armorBonus: 0.25 });
           if (api.boomFx) api.boomFx(tx, ty, 44, true);
           submitLight(tx, ty, 88, '56,189,248', 0.95, 24);
@@ -1619,40 +1680,73 @@
       }
     }
 
-    // Secondary Tier 2 (sec >= 4): Autonomous Deck Interceptor Drones (2..6)
+    // Secondary Tier 2 (sec >= 4): Autonomous Banking Fighter Jet Swoop-and-Strafe Interceptors (2..6)
     if (sw.drones && sw.drones.length) {
       const drDmg = refHp * (0.28 + up.sec * 0.04) * mult;
+      const jetSpd = 215 * sw.stats.speedMult;
       for (let i = 0; i < sw.drones.length; i++) {
         const dr = sw.drones[i];
         dr.fl = max(0, dr.fl - dt * 5);
         dr.cd -= dt;
         if (!dr.tgt || dr.tgt.dead || !isTargetVisible(dr.tgt)) {
           dr.tgt = pickTarget(dr.x, dr.y, max(360, getVision() * 1.3), { canAir: true, airPriority: true, preferHeavy: true });
+          dr.state = 'approach';
+          dr.stateT = 0;
         }
-        let gx, gy;
+
+        const prevDrAng = dr.ang || 0;
+        let steerAng = prevDrAng;
         if (dr.tgt) {
-          dr.orb += 2.4 * dt;
-          gx = dr.tgt.x + cos(dr.orb + i) * 42;
-          gy = dr.tgt.y + sin(dr.orb + i) * 42;
+          const distT = hypot(dr.tgt.x - dr.x, dr.tgt.y - dr.y);
+          const toTgt = atan2(dr.tgt.y - dr.y, dr.tgt.x - dr.x);
+          if (dr.state === 'breakaway') {
+            dr.stateT -= dt;
+            // Wide banking breakaway turn away from target before re-engaging
+            const breakAng = toTgt + PI + (dr.breakSide || 1) * 0.85;
+            steerAng = turnToward(prevDrAng, breakAng, 3.8 * dt);
+            if (dr.stateT <= 0 || distT > 165) {
+              dr.state = 'approach';
+              dr.breakSide = -(dr.breakSide || 1);
+            }
+          } else {
+            // Diving swoop-and-strafe pass onto target
+            steerAng = turnToward(prevDrAng, toTgt, 4.8 * dt);
+            if (distT < 56) {
+              dr.state = 'breakaway';
+              dr.stateT = 0.95 + (i % 3) * 0.12;
+            }
+          }
+          dr.targetX = dr.tgt.x;
+          dr.targetY = dr.tgt.y;
         } else {
-          dr.orb += 1.4 * dt;
-          gx = sw.x + cos(dr.orb + i * 1.1) * 56;
-          gy = sw.y + sin(dr.orb + i * 1.1) * 56;
+          // Smooth banking escort patrol flanking Valkyrie
+          dr.orb += 1.25 * dt;
+          const flankX = sw.x + cos(dr.orb + i * 1.1) * 74;
+          const flankY = sw.y + sin(dr.orb + i * 1.1) * 74;
+          steerAng = turnToward(prevDrAng, atan2(flankY - dr.y, flankX - dr.x), 3.6 * dt);
+          dr.targetX = flankX;
+          dr.targetY = flankY;
         }
-        const ddx = gx - dr.x, ddy = gy - dr.y, dd = hypot(ddx, ddy);
-        const spd = 210 * sw.stats.speedMult;
-        if (dd > 2) {
-          const step = min(dd, spd * dt);
-          dr.x += (ddx / dd) * step;
-          dr.y += (ddy / dd) * step;
-          dr.ang = turnToward(dr.ang, atan2(ddy, ddx), 8 * dt);
+
+        dr.ang = steerAng;
+        dr.vx = cos(dr.ang) * jetSpd;
+        dr.vy = sin(dr.ang) * jetSpd;
+        dr.x += dr.vx * dt;
+        dr.y += dr.vy * dt;
+
+        const drYaw = wrapAng(dr.ang - prevDrAng) / max(0.001, dt);
+        dr.bank = lerp(dr.bank || 0, clamp(drYaw * 0.24, -0.85, 0.85), min(1, dt * 6.5));
+
+        if (dr.tgt && dr.cd <= 0 && dr.state !== 'breakaway' && hypot(dr.tgt.x - dr.x, dr.tgt.y - dr.y) < 170) {
+          const aimErr = abs(wrapAng(atan2(dr.tgt.y - dr.y, dr.tgt.x - dr.x) - dr.ang));
+          if (aimErr < 0.55) {
+            dr.cd = 0.30;
+            dr.fl = 1;
+            pushBolt(dr.x, dr.y, dr.tgt.x, dr.tgt.y, '#38bdf8', '#ffffff', 1.8, 0.1);
+            dealSwDamage(dr.tgt, drDmg, { pen: 0.9, airBonus: 0.5 });
+          }
         }
-        if (dr.tgt && dr.cd <= 0 && hypot(dr.tgt.x - dr.x, dr.tgt.y - dr.y) < 165) {
-          dr.cd = 0.34;
-          dr.fl = 1;
-          pushBolt(dr.x, dr.y, dr.tgt.x, dr.tgt.y, '#38bdf8', '#ffffff', 1.8, 0.1);
-          dealSwDamage(dr.tgt, drDmg, { pen: 0.9, airBonus: 0.5 });
-        }
+        dr.firing = dr.fl > 0.1;
       }
     }
 
@@ -1752,47 +1846,106 @@
     const wire = getWireOut(ph);
     const patrolR = max(ph + 56, wire + 18);
 
-    const locked = sw.lockedDown;
-    const tgt = pickTarget(sw.x, sw.y, max(360, getVision() * 1.25), { preferHeavy: true, canAir: false });
-
-    if (!locked) {
-      const orbSpd = 0.24 * sw.stats.speedMult;
-      if (tgt) {
-        const threatOrb = atan2(tgt.y, tgt.x);
-        const diff = wrapAng(threatOrb - sw.orb);
-        sw.orb += clamp(diff, -orbSpd * 1.8 * dt, orbSpd * 1.8 * dt);
-      } else {
-        sw.orb += orbSpd * dt;
-      }
-      const gx = cos(sw.orb) * patrolR;
-      const gy = keepRunwayClear(gx, sin(sw.orb) * patrolR, ph);
-      const dx = gx - sw.x, dy = gy - sw.y, dist = hypot(dx, dy);
-      const maxSpd = 34 * sw.stats.speedMult;
-      if (dist > 3) {
-        const step = min(dist, maxSpd * dt);
-        sw.x += (dx / dist) * step;
-        sw.y += (dy / dist) * step;
-        sw.speed = clamp(step / max(0.001, maxSpd * dt), 0.3, 1);
-        sw.ang = turnToward(sw.ang, atan2(dy, dx), 2.0 * dt);
-        sw.stridePhase += step * 0.2;
-      } else {
-        sw.speed = max(0, sw.speed - dt * 3);
+    // Smooth hydraulic Fortress Lockdown anchor deployment/retraction (0..1)
+    if (sw.lockedDown) {
+      sw.lockK = min(1, (sw.lockK || 0) + dt * 2.6);
+      if (sw.lockK >= 0.98 && !sw.lockAnchorThud) {
+        sw.lockAnchorThud = true;
+        pushRing(sw.x, sw.y, 16, 76, '#ef4444', 4.2, 0.44, false);
+        if (api.puff && !_heavyLoad) api.puff(sw.x, sw.y, 10, 9, 0.72, '180,165,140', 30, 0.45);
+        if (api.shake) api.shake(5.5);
+        if (api.tone) api.tone(48, 0.16, 'sine', -20, 0.045);
       }
     } else {
-      sw.speed = 0;
+      sw.lockK = max(0, (sw.lockK || 0) - dt * 2.0);
+      sw.lockAnchorThud = false;
     }
 
-    const desiredTurret = tgt ? atan2(tgt.y - sw.y, tgt.x - sw.x) : sw.ang;
-    sw.turretAng = turnToward(sw.turretAng, desiredTurret, 3.8 * dt);
+    const locked = sw.lockedDown || sw.lockK >= 0.15;
+    const tgt = pickTarget(sw.x, sw.y, max(360, getVision() * 1.25), { preferHeavy: true, canAir: false });
 
-    // Primary: Twin 280mm Siege Turret (staggered battleship shells!)
+    // Heavy tracked-vehicle kinematics: pivot turn + forward-only throttle (ZERO crab-sliding!) + differential tracks
+    const maxSpd = 34 * sw.stats.speedMult;
+    let movedDist = 0;
+    let dAng = 0;
+
+    if (!locked) {
+      const curOrb = atan2(sw.y, sw.x);
+      const curR = hypot(sw.x, sw.y);
+      sw.orb = curOrb;
+
+      let needDrive = false;
+      let goalOrb = curOrb + 0.34;
+      if (tgt) {
+        const threatOrb = atan2(tgt.y, tgt.x);
+        const orbDiff = wrapAng(threatOrb - curOrb);
+        if (abs(orbDiff) > 0.16 || abs(curR - patrolR) > 10) {
+          needDrive = true;
+          goalOrb = curOrb + clamp(orbDiff, -0.38, 0.38);
+        }
+      } else {
+        needDrive = true;
+      }
+
+      const gx = cos(goalOrb) * patrolR;
+      const gy = keepRunwayClear(gx, sin(goalOrb) * patrolR, ph);
+      const dx = gx - sw.x, dy = gy - sw.y, dist = hypot(dx, dy);
+      const prevAng = sw.ang;
+
+      if (needDrive && dist > 2.5) {
+        const desiredHeading = atan2(dy, dx);
+        sw.ang = turnToward(sw.ang, desiredHeading, 1.15 * sw.stats.speedMult * dt);
+        dAng = wrapAng(sw.ang - prevAng);
+        const alignErr = abs(wrapAng(desiredHeading - sw.ang));
+        const turnThrottle = alignErr > 0.95 ? 0 : clamp(1 - max(0, alignErr - 0.12) / 0.83, 0, 1);
+        const moveStep = min(dist * max(0, cos(alignErr)), maxSpd * turnThrottle * dt);
+        if (moveStep > 0.0001) {
+          const prevX = sw.x, prevY = sw.y;
+          sw.x += cos(sw.ang) * moveStep;
+          sw.y += sin(sw.ang) * moveStep;
+          movedDist = hypot(sw.x - prevX, sw.y - prevY);
+        }
+      } else if (tgt) {
+        const tgtAng = atan2(tgt.y - sw.y, tgt.x - sw.x);
+        sw.ang = turnToward(sw.ang, tgtAng, 0.75 * dt);
+        dAng = wrapAng(sw.ang - prevAng);
+      }
+
+      // 1:1 ground-locked + differential left/right tracks (counter-rotate visibly when pivoting!)
+      sw.trackL = (sw.trackL || 0) + movedDist - dAng * 14;
+      sw.trackR = (sw.trackR || 0) + movedDist + dAng * 14;
+      sw.stridePhase = 0.5 * (sw.trackL + sw.trackR);
+
+      if (movedDist > 0) {
+        sw.treadDustDist = (sw.treadDustDist || 0) + movedDist;
+        if (sw.treadDustDist >= 22) {
+          sw.treadDustDist -= 22;
+          if (api.puff && !_heavyLoad) {
+            const rx = sw.x - cos(sw.ang) * 20;
+            const ry = sw.y - sin(sw.ang) * 20;
+            api.puff(rx, ry, 3, 5.5, 0.55, '165,152,130', 14, 0.36);
+          }
+        }
+      }
+    }
+
+    const targetSpd = (!locked && maxSpd > 0.01) ? clamp(movedDist / max(0.001, maxSpd * dt), 0, 1) : 0;
+    sw.speed += (targetSpd - sw.speed) * min(1, dt * 6.0);
+    if (sw.speed < 0.005) sw.speed = 0;
+
+    if (!sw.lockedDown) {
+      const desiredTurret = tgt ? atan2(tgt.y - sw.y, tgt.x - sw.x) : sw.ang;
+      sw.turretAng = turnToward(sw.turretAng, desiredTurret, 3.8 * dt);
+    }
+
+    // Primary: Twin 280mm Siege Turret (staggered battleship shells with independent left/right barrel recoil!)
     sw.priCd -= dt;
     if (tgt && sw.priCd <= 0 && !locked) {
       sw.priCd = max(0.62, 1.48 - up.fire * 0.075);
       sw.altSide = 1 - sw.altSide;
       const side = sw.altSide ? 1 : -1;
       if (side < 0) sw.recoilL = 1; else sw.recoilR = 1;
-      sw.recoil = 1;
+      sw.recoil = 0.75;
       sw.fl = 1;
 
       const a = sw.turretAng;
@@ -1849,6 +2002,7 @@
       const pool = collectVisibleTargets(10, true);
       if (pool.length) {
         sw.sec2Cd = max(2.8, 4.8 - (up.sec - 6) * 0.35);
+        sw.vlsFlash = 1.0;
         const count = min(10, 6 + floor((up.sec - 6) * 1.1));
         const dmg = refHp * (0.85 + up.sec * 0.09) * mult;
         for (let i = 0; i < count; i++) {
@@ -1905,20 +2059,26 @@
       }
     }
 
-    // Mk III OMEGA: Fortress Lockdown (deploys anchors & blasts screen-shaking hyper-rail shells!)
+    // Mk III OMEGA: Fortress Lockdown (deploys hydraulic anchors & smoothly slews hyper-rail turret!)
     if (sw.omegaActive) {
       if (sw.omegaActiveT > 0) {
         sw.omegaActiveT -= dt;
         sw.lockedDown = true;
         const d = sw.omegaData;
         if (d) {
+          if (!d.tgt || d.tgt.dead || !isTargetVisible(d.tgt)) {
+            d.tgt = pickTarget(sw.x, sw.y, max(460, getVision() * 1.45), { preferHeavy: true, canAir: true });
+          }
           d.shotT -= dt;
-          if (d.shotT <= 0 && d.shotsLeft > 0) {
-            const t2 = pickTarget(sw.x, sw.y, max(460, getVision() * 1.45), { preferHeavy: true, canAir: true });
-            if (t2) {
+          if (d.tgt) {
+            const desiredLockAng = atan2(d.tgt.y - sw.y, d.tgt.x - sw.x);
+            // Smooth 4.2 rad/s turret slew — ZERO instant turret teleport!
+            sw.turretAng = turnToward(sw.turretAng, desiredLockAng, 4.2 * dt);
+            const aimErr = abs(wrapAng(desiredLockAng - sw.turretAng));
+            if (d.shotT <= 0 && d.shotsLeft > 0 && sw.lockK >= 0.85 && aimErr < 0.22) {
+              const t2 = d.tgt;
               d.shotsLeft--;
               d.shotT = 0.48;
-              sw.turretAng = atan2(t2.y - sw.y, t2.x - sw.x);
               sw.recoilL = sw.recoilR = sw.recoil = 1;
               const mx = sw.x + cos(sw.turretAng) * 28;
               const my = sw.y + sin(sw.turretAng) * 28;
@@ -1933,8 +2093,7 @@
               if (api.shake) api.shake(8.5);
               submitLight(t2.x, t2.y, 145, '255,60,40', 1.35, 22);
               if (api.sfx) api.sfx('boom', t2.x, t2.y, 1.0);
-            } else {
-              d.shotT = 0.2;
+              if (t2.dead) d.tgt = null;
             }
           }
         }
@@ -1947,9 +2106,9 @@
         if (sw.omegaCd <= 0 && tgt) {
           sw.omegaCd = sw.omegaMaxCd;
           const shots = 4 + floor((up.omega - 3) * 0.5);
-          sw.omegaActiveT = shots * 0.52 + 0.3;
+          sw.omegaActiveT = shots * 0.62 + 0.55;
           sw.lockedDown = true;
-          sw.omegaData = { shotsLeft: shots, shotT: 0.22 };
+          sw.omegaData = { shotsLeft: shots, shotT: 0.22, tgt };
           pushRing(sw.x, sw.y, 18, 86, '#ef4444', 4.5, 0.5, false);
           if (api.feed) api.feed('RATTE · FORTRESS LOCKDOWN · HYPER-RAIL ONLINE!', '239,68,68', 'star');
           if (api.shake) api.shake(7);
@@ -1966,13 +2125,28 @@
     const up = sw.up;
     const mult = sw.stats.dpsMult;
 
-    // Smoothly glide orbital targeting director over active clusters
+    // Smoothly glide orbital targeting director over active clusters & compute crisp military target lockK
     const cl = pickCluster(95, false);
     const gx = cl ? cl.x : cos(sw.time * 0.45) * (ph + 95);
     const gy = cl ? cl.y : sin(sw.time * 0.45) * (ph + 95);
     sw.x = lerp(sw.x, gx, min(1, dt * (2.0 * sw.stats.speedMult)));
     sw.y = lerp(sw.y, gy, min(1, dt * (2.0 * sw.stats.speedMult)));
-    sw.ang += 0.65 * dt;
+    sw.ang += 0.35 * dt;
+
+    const distToGoal = hypot(gx - sw.x, gy - sw.y);
+    const targetLock = cl
+      ? (distToGoal <= 32 ? 1.0 : clamp(1 - (distToGoal - 32) / 160, 0.25, 0.72))
+      : 0.35;
+    sw.lockK = lerp(sw.lockK || 0, targetLock, min(1, dt * (targetLock > (sw.lockK || 0) ? 3.8 : 4.6)));
+    if (!sw.reticle) {
+      sw.reticle = { x: sw.x, y: sw.y, r: (21 + 2 * sw.mark) * 1.25, alpha: 1, lockK: sw.lockK };
+    } else {
+      sw.reticle.x = sw.x;
+      sw.reticle.y = sw.y;
+      sw.reticle.r = (21 + 2 * sw.mark) * 1.25;
+      sw.reticle.alpha = 1;
+      sw.reticle.lockK = sw.lockK;
+    }
 
     // Primary: Rods from God (1..6 tungsten kinetic penetrator salvos)
     sw.priCd -= dt;
@@ -1999,28 +2173,48 @@
       }
     }
 
-    // Secondary (sec >= 2): Continuous Scorching Orbital Ion Beam on highest-HP / boss target
+    // Sync sw.rods in place (zero GC churn) for AAA orbital rendering in v2_models_superweapons.js
+    const rLen = _fx.rods.length;
+    if (!sw.rods) sw.rods = [];
+    for (let i = 0; i < rLen; i++) {
+      const r = _fx.rods[i];
+      let dst = sw.rods[i];
+      if (!dst) dst = sw.rods[i] = { x: 0, y: 0, progress: 0, rad: 40, hit: false, alpha: 1 };
+      dst.x = r.x;
+      dst.y = r.y;
+      dst.progress = clamp(r.t / max(0.05, r.dur), 0, 1);
+      dst.rad = r.rad;
+      dst.hit = !!r.hit;
+      dst.alpha = r.hit ? clamp(1 - (r.t - r.dur) / 0.25, 0, 1) : 1;
+    }
+    sw.rods.length = rLen;
+
+    // Secondary (sec >= 2): Continuous Scorching Orbital Ion Beam smoothly sweeping across targets!
     if (up.sec >= 2) {
       if (!sw.ionTarget || sw.ionTarget.dead || !isTargetVisible(sw.ionTarget)) {
         sw.ionTarget = pickTarget(sw.x, sw.y, max(450, getVision() * 1.5), { preferHeavy: true, canAir: true });
       }
       if (sw.ionTarget) {
         const it = sw.ionTarget;
-        sw.ionBeam = {
-          x: it.x, y: it.y,
-          w: 7 + up.sec * 0.9,
-          col: '#a855f7', core: '#f5d0fe'
-        };
+        const beamW = 7 + up.sec * 0.9;
+        if (!sw.ionBeam) {
+          sw.ionBeam = { x: it.x, y: it.y, w: beamW, col: '#a855f7', core: '#f5d0fe' };
+        } else {
+          const beamLerp = min(1, dt * 12);
+          sw.ionBeam.x = lerp(sw.ionBeam.x, it.x, beamLerp);
+          sw.ionBeam.y = lerp(sw.ionBeam.y, it.y, beamLerp);
+          sw.ionBeam.w = beamW;
+        }
         sw.secCd -= dt;
         if (sw.secCd <= 0) {
           sw.secCd = 0.14;
           const tickDmg = refHp * (0.48 + up.sec * 0.08) * mult;
           dealSwDamage(it, tickDmg, { pen: 1, armorBonus: 0.45, stripShield: 0.65, crit: up.sec >= 6 });
           if (up.sec >= 6) {
-            swSplash(it.x, it.y, 44, tickDmg * 0.55, { pen: 1, burn: 2.2, hitAir: !!it.air });
+            swSplash(sw.ionBeam.x, sw.ionBeam.y, 44, tickDmg * 0.55, { pen: 1, burn: 2.2, hitAir: !!it.air });
           }
-          if (api.spark && !_heavyLoad) api.spark(it.x, it.y, 4, 85, ['#c084fc', '#ffffff'], 0.2, 1.7);
-          submitLight(it.x, it.y, 90, '168,85,247', 1.0, 20);
+          if (api.spark && !_heavyLoad) api.spark(sw.ionBeam.x, sw.ionBeam.y, 4, 85, ['#c084fc', '#ffffff'], 0.2, 1.7);
+          submitLight(sw.ionBeam.x, sw.ionBeam.y, 90, '168,85,247', 1.0, 20);
         }
       } else {
         sw.ionBeam = null;
@@ -2441,14 +2635,27 @@
     const mult = sw.stats.dpsMult;
     const orbitR = max(ph + 34, 68);
 
-    // Defensive hover orbit over/outside the fort
-    sw.orb += (0.34 * sw.stats.speedMult) * dt;
-    sw.x = lerp(sw.x, cos(sw.orb) * orbitR, min(1, dt * 4));
-    sw.y = lerp(sw.y, sin(sw.orb) * orbitR, min(1, dt * 4));
-    sw.ang += 0.9 * dt;
+    // Stable defensive hover orbit over/outside the fort (ZERO double-spin; internal model rings spin independently!)
+    const prevX = sw.x, prevY = sw.y, prevAng = sw.ang;
+    sw.orb = wrapAng(sw.orb + (0.34 * sw.stats.speedMult) * dt);
+    const goalX = cos(sw.orb) * orbitR;
+    const goalY = sin(sw.orb) * orbitR;
+    sw.x = lerp(sw.x, goalX, min(1, dt * 4));
+    sw.y = lerp(sw.y, goalY, min(1, dt * 4));
+    const vx = (sw.x - prevX) / max(0.001, dt);
+    const vy = (sw.y - prevY) / max(0.001, dt);
+    sw.vx = vx;
+    sw.vy = vy;
+    const spdMag = hypot(vx, vy);
+    const tangentAng = spdMag > 1 ? atan2(vy, vx) : (sw.orb + PI * 0.5);
+    sw.ang = turnToward(sw.ang, tangentAng, 0.85 * dt);
     sw.turretAng = sw.ang;
+    const yawRate = wrapAng(sw.ang - prevAng) / max(0.001, dt);
+    const targetBank = clamp(yawRate * 0.45, -0.45, 0.45);
+    sw.bank += (targetBank - sw.bank) * min(1, dt * 4.5);
+    sw.speed = clamp(spdMag / max(1, orbitR * 0.34), 0, 1);
 
-    // Primary: 8 -> 40 (60 in Mk III OMEGA!) Autonomous Attack Drones weaving & shredding ground + sky
+    // Primary: 8 -> 40 (60 in Mk III OMEGA!) Fluid Inertial Boid / Flocking Hunter-Killer Drones
     const drones = sw.drones;
     const nDrones = drones.length;
     const perDroneDmg = refHp * (0.20 + up.fire * 0.025) * mult / Math.pow(max(1, nDrones / 8), 0.42);
@@ -2464,25 +2671,47 @@
         dr.tgt = pickTarget(dr.x, dr.y, visR, { canAir: true });
       }
 
-      dr.orb += (1.7 + (i % 5) * 0.25) * dt * (i % 2 ? 1 : -1);
+      const phOff = dr.phase != null ? dr.phase : (dr.phase = i * 1.37);
+      dr.orb += (1.75 + (i % 5) * 0.24) * dt * (i % 2 ? 1 : -1);
       let gx, gy;
       if (dr.tgt && !dr.tgt.dead) {
-        const hoverR = 26 + (i % 4) * 9;
+        const hoverR = 26 + (i % 4) * 10 + sin(sw.time * 2.6 + phOff) * 12;
         gx = dr.tgt.x + cos(dr.orb) * hoverR;
         gy = dr.tgt.y + sin(dr.orb) * hoverR;
       } else {
-        gx = sw.x + cos(dr.orb) * dr.ring;
-        gy = sw.y + sin(dr.orb) * dr.ring;
+        const escortR = dr.ring + sin(sw.time * 2.1 + phOff) * 10;
+        gx = sw.x + cos(dr.orb) * escortR;
+        gy = sw.y + sin(dr.orb) * escortR;
       }
 
+      // Real inertial boid velocity steering + banking (zero per-frame allocs!)
       const dx = gx - dr.x, dy = gy - dr.y, dd = hypot(dx, dy);
       const spd = dr.spd * sw.stats.speedMult;
-      if (dd > 2) {
-        const step = min(dd, spd * dt);
-        dr.x += (dx / dd) * step;
-        dr.y += (dy / dd) * step;
-        dr.ang = atan2(dy, dx);
+      const desiredSpd = dd > 12 ? spd : spd * 0.72;
+      let desVx = dd > 1 ? (dx / dd) * desiredSpd : cos(dr.ang) * desiredSpd;
+      let desVy = dd > 1 ? (dy / dd) * desiredSpd : sin(dr.ang) * desiredSpd;
+      // Subtle organic lateral weave so 60 drones form an alive swirling predator cloud
+      const weave = sin(sw.time * 4.2 + phOff) * 28;
+      desVx += -sin(dr.ang) * weave;
+      desVy += cos(dr.ang) * weave;
+
+      const steerK = min(1, dt * 5.2);
+      dr.vx = lerp(dr.vx || 0, desVx, steerK);
+      dr.vy = lerp(dr.vy || 0, desVy, steerK);
+      const curSpd = hypot(dr.vx, dr.vy);
+      if (curSpd > 0.01) {
+        const clampedSpd = clamp(curSpd, spd * 0.65, spd * 1.15);
+        dr.vx = (dr.vx / curSpd) * clampedSpd;
+        dr.vy = (dr.vy / curSpd) * clampedSpd;
       }
+      dr.x += dr.vx * dt;
+      dr.y += dr.vy * dt;
+
+      const prevDrAng = dr.ang || 0;
+      const newAng = (dr.vx * dr.vx + dr.vy * dr.vy) > 1 ? atan2(dr.vy, dr.vx) : prevDrAng;
+      const drYaw = wrapAng(newAng - prevDrAng) / max(0.001, dt);
+      dr.ang = newAng;
+      dr.bank = lerp(dr.bank || 0, clamp(drYaw * 0.22, -0.75, 0.75), min(1, dt * 7.0));
 
       if (dr.tgt && !dr.tgt.dead && dr.cd <= 0 && hypot(dr.tgt.x - dr.x, dr.tgt.y - dr.y) < 120) {
         dr.cd = max(0.28, 0.56 - up.fire * 0.022);
@@ -2492,6 +2721,14 @@
         }
         dealSwDamage(dr.tgt, perDroneDmg, { pen: 0.92, airBonus: 0.35 });
       }
+      dr.firing = dr.fl > 0.1;
+      if (dr.tgt && !dr.tgt.dead) {
+        dr.targetX = dr.tgt.x;
+        dr.targetY = dr.tgt.y;
+      } else {
+        dr.targetX = dr.x + cos(dr.ang) * 28;
+        dr.targetY = dr.y + sin(dr.ang) * 28;
+      }
     }
 
     // Secondary (sec >= 4): Kamikaze Arc-Drones targeting HVTs, VBIEDs & bosses
@@ -2500,6 +2737,7 @@
       const hvt = pickTarget(sw.x, sw.y, max(420, getVision() * 1.4), { preferHvt: true, canAir: true });
       if (hvt) {
         sw.secCd = max(1.6, 3.4 - (up.sec - 4) * 0.25);
+        sw.launchFlash = 1.0;
         const count = 2 + floor((up.sec - 4) / 2); // 2..5 kamikaze arc-drones
         const dmg = refHp * (1.25 + up.sec * 0.14) * mult;
         for (let i = 0; i < count; i++) {
@@ -2524,19 +2762,36 @@
       }
     }
 
-    // Tactical Module (mod >= 1): Repair Nanite Cloud (walls + vehicles + baseOps downed soldiers & Eng Bay!)
+    // Tactical Module (mod >= 1): Repair Nanite Cloud + Live Repair Nanite Streams (sw.nanites)
     if (up.mod >= 1) {
       sw.nanitePulse += dt * 3;
       const healRate = 0.022 + up.mod * 0.0065; // 2.85%/s -> 8.7%/s wall & vehicle regen!
+      if (!sw.nanites) sw.nanites = [];
+      let nanCount = 0;
+      const addNaniteTarget = (tx, ty, alpha) => {
+        if (nanCount >= 3) return;
+        let slot = sw.nanites[nanCount];
+        if (!slot) slot = sw.nanites[nanCount] = { x0: 0, y0: 0, x1: 0, y1: 0, alpha: 0.8 };
+        slot.x0 = sw.x;
+        slot.y0 = sw.y;
+        slot.x1 = tx;
+        slot.y1 = ty;
+        slot.alpha = alpha;
+        nanCount++;
+      };
+
       if (G.wallMax > 0) {
         if (G.wallHp > 0 && G.wallHp < G.wallMax) {
           G.wallHp = min(G.wallMax, G.wallHp + G.wallMax * healRate * dt);
+          addNaniteTarget(cos(sw.orb) * ph, sin(sw.orb) * ph, 0.92);
         } else if (G.wallHp <= 0 && up.mod >= 5) {
           G.wallHp = min(G.wallMax * 0.35, G.wallHp + G.wallMax * healRate * 0.45 * dt);
+          addNaniteTarget(cos(sw.orb) * ph, sin(sw.orb) * ph, 0.95);
         }
       }
       if (G.hp > 0 && G.hp < G.maxHp) {
         G.hp = min(G.maxHp, G.hp + G.maxHp * healRate * 0.65 * dt);
+        addNaniteTarget(0, 0, 0.9);
       }
       // Heal friendly vehicles & aircraft
       const healList = (list) => {
@@ -2546,14 +2801,17 @@
           if (!u || u.dead) continue;
           if (u.max > 0 && u.hp != null && u.hp < u.max) {
             u.hp = min(u.max, u.hp + u.max * healRate * 1.4 * dt);
+            if (u.hp < u.max * 0.98) addNaniteTarget(u.x || 0, u.y || 0, 0.88);
           }
           // Speed up baseOps interior equipment repair & heal _boHp
           if (u._boMaxHp > 0 && u._boHp < u._boMaxHp && !u._boDown) {
             u._boHp = min(u._boMaxHp, u._boHp + u._boMaxHp * healRate * 1.6 * dt);
+            addNaniteTarget(u.x || 0, u.y || 0, 0.88);
           }
           if (u._boDown) {
             u._boRepairProg = (u._boRepairProg || 0) + dt * (0.28 + up.mod * 0.06);
             u._boJuryT = (u._boJuryT || 0) + dt * (1.2 + up.mod * 0.35);
+            addNaniteTarget(u.x || 0, u.y || 0, 1.0);
             if (u._boRepairProg >= 1) {
               u._boDown = false;
               u._boHp = u._boMaxHp || 100;
@@ -2570,6 +2828,7 @@
       healList(G.aa);
       if (G.gun && G.gun._boDown) {
         G.gun._boRepairProg = (G.gun._boRepairProg || 0) + dt * (0.28 + up.mod * 0.06);
+        addNaniteTarget(G.gun.x || 0, G.gun.y || 0, 1.0);
         if (G.gun._boRepairProg >= 1) {
           G.gun._boDown = false;
           G.gun._boHp = G.gun._boMaxHp || 100;
@@ -2586,8 +2845,10 @@
           if (!s) continue;
           if (s._inMedBay) {
             s._healT = (s._healT || 0) + dt * (1.5 + up.mod * 0.35);
+            addNaniteTarget(s.x || 0, s.y || 0, 0.95);
           } else if (s._down) {
             s._downT = (s._downT || 0) + dt * (1.5 + up.mod * 0.45);
+            addNaniteTarget(s.x || 0, s.y || 0, 1.0);
             if (up.mod >= 3 && s._downT >= max(1.2, 4.0 - up.mod * 0.25)) {
               s._down = false;
               s._inMedBay = false;
@@ -2600,9 +2861,17 @@
             }
           } else if (s._boMaxHp > 0 && s._boHp < s._boMaxHp) {
             s._boHp = min(s._boMaxHp, s._boHp + s._boMaxHp * healRate * 2 * dt);
+            addNaniteTarget(s.x || 0, s.y || 0, 0.82);
           }
         }
       }
+      // Fallback maintenance stream to fort center (0,0) when healthy
+      if (nanCount === 0) {
+        addNaniteTarget(0, 0, 0.55 + 0.15 * sin(sw.nanitePulse));
+      }
+      sw.nanites.length = nanCount;
+    } else if (sw.nanites && sw.nanites.length) {
+      sw.nanites.length = 0;
     }
 
     // Tactical Module (mod >= 4): Tesla Relay Links chaining lightning between drones & hostiles
@@ -2878,6 +3147,8 @@
     sw.recoilR = max(0, sw.recoilR - dt * 4.8);
     sw.fl = max(0, sw.fl - dt * 5.0);
     sw.shieldFlash = max(0, sw.shieldFlash - dt * 3.2);
+    sw.vlsFlash = max(0, (sw.vlsFlash || 0) - dt * 2.5);
+    sw.launchFlash = max(0, (sw.launchFlash || 0) - dt * 2.4);
 
     const ph = getFortHalf();
     const refHp = getRefHp();
@@ -3050,68 +3321,72 @@
       ctx.restore();
     }
 
-    // 3. Archangel Continuous Orbital Ion Beam & Nova Convergence Beams
-    if (sw && sw.ionBeam) {
-      const ib = sw.ionBeam;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = 'rgba(168,85,247,0.38)';
-      ctx.lineWidth = ib.w * 2.1;
-      ctx.beginPath(); ctx.moveTo(ib.x, ib.y - 460); ctx.lineTo(ib.x, ib.y); ctx.stroke();
-      ctx.strokeStyle = ib.col;
-      ctx.lineWidth = ib.w;
-      ctx.beginPath(); ctx.moveTo(ib.x, ib.y - 460); ctx.lineTo(ib.x, ib.y); ctx.stroke();
-      ctx.strokeStyle = ib.core;
-      ctx.lineWidth = ib.w * 0.35;
-      ctx.beginPath(); ctx.moveTo(ib.x, ib.y - 460); ctx.lineTo(ib.x, ib.y); ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(ib.x, ib.y, ib.w * 0.7, 0, TAU); ctx.fill();
-      ctx.restore();
-    }
-    if (sw && sw.novaBeams) {
-      const nb = sw.novaBeams;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < nb.beams.length; i++) {
-        const pt = nb.beams[i];
-        ctx.strokeStyle = '#c084fc';
-        ctx.lineWidth = 7 + nb.p * 8;
-        ctx.beginPath(); ctx.moveTo(pt.x, pt.y - 480); ctx.lineTo(pt.x, pt.y); ctx.stroke();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2.5 + nb.p * 3;
-        ctx.beginPath(); ctx.moveTo(pt.x, pt.y - 480); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+    // 3. Archangel Continuous Orbital Ion Beam & Nova Convergence Beams (skip fallback when models drew AAA orbital FX)
+    if (sw && !sw._modelsDrewOrbital) {
+      if (sw.ionBeam) {
+        const ib = sw.ionBeam;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = 'rgba(168,85,247,0.38)';
+        ctx.lineWidth = ib.w * 2.1;
+        ctx.beginPath(); ctx.moveTo(ib.x, ib.y - 460); ctx.lineTo(ib.x, ib.y); ctx.stroke();
+        ctx.strokeStyle = ib.col;
+        ctx.lineWidth = ib.w;
+        ctx.beginPath(); ctx.moveTo(ib.x, ib.y - 460); ctx.lineTo(ib.x, ib.y); ctx.stroke();
+        ctx.strokeStyle = ib.core;
+        ctx.lineWidth = ib.w * 0.35;
+        ctx.beginPath(); ctx.moveTo(ib.x, ib.y - 460); ctx.lineTo(ib.x, ib.y); ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(ib.x, ib.y, ib.w * 0.7, 0, TAU); ctx.fill();
+        ctx.restore();
       }
-      ctx.strokeStyle = 'rgba(232,121,249,0.75)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(nb.tx, nb.ty, 12 + (1 - nb.p) * 110, 0, TAU); ctx.stroke();
-      ctx.restore();
+      if (sw.novaBeams) {
+        const nb = sw.novaBeams;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < nb.beams.length; i++) {
+          const pt = nb.beams[i];
+          ctx.strokeStyle = '#c084fc';
+          ctx.lineWidth = 7 + nb.p * 8;
+          ctx.beginPath(); ctx.moveTo(pt.x, pt.y - 480); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.5 + nb.p * 3;
+          ctx.beginPath(); ctx.moveTo(pt.x, pt.y - 480); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(232,121,249,0.75)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(nb.tx, nb.ty, 12 + (1 - nb.p) * 110, 0, TAU); ctx.stroke();
+        ctx.restore();
+      }
     }
 
-    // 4. Rods from God descending tungsten streaks
-    for (let i = 0; i < _fx.rods.length; i++) {
-      const rod = _fx.rods[i];
-      const p = clamp(rod.t / max(0.05, rod.dur), 0, 1);
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      if (!rod.hit) {
-        ctx.strokeStyle = 'rgba(192,132,252,0.55)';
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(rod.x, rod.y, rod.rad * (1 - p * 0.7), 0, TAU); ctx.stroke();
-        const topY = rod.y - (1 - p) * 440;
-        ctx.strokeStyle = '#e879f9';
-        ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.moveTo(rod.x, topY - 85); ctx.lineTo(rod.x, topY); ctx.stroke();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(rod.x, topY - 55); ctx.lineTo(rod.x, topY); ctx.stroke();
-      } else {
-        const fade = clamp(1 - (rod.t - rod.dur) / 0.25, 0, 1);
-        ctx.globalAlpha = fade;
-        ctx.strokeStyle = '#f5d0fe';
-        ctx.lineWidth = 10 * fade;
-        ctx.beginPath(); ctx.moveTo(rod.x, rod.y - 460); ctx.lineTo(rod.x, rod.y); ctx.stroke();
+    // 4. Rods from God descending tungsten streaks (skip fallback when models drew AAA orbital FX)
+    if (!sw || !sw._modelsDrewOrbital) {
+      for (let i = 0; i < _fx.rods.length; i++) {
+        const rod = _fx.rods[i];
+        const p = clamp(rod.t / max(0.05, rod.dur), 0, 1);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        if (!rod.hit) {
+          ctx.strokeStyle = 'rgba(192,132,252,0.55)';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(rod.x, rod.y, rod.rad * (1 - p * 0.7), 0, TAU); ctx.stroke();
+          const topY = rod.y - (1 - p) * 440;
+          ctx.strokeStyle = '#e879f9';
+          ctx.lineWidth = 5;
+          ctx.beginPath(); ctx.moveTo(rod.x, topY - 85); ctx.lineTo(rod.x, topY); ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(rod.x, topY - 55); ctx.lineTo(rod.x, topY); ctx.stroke();
+        } else {
+          const fade = clamp(1 - (rod.t - rod.dur) / 0.25, 0, 1);
+          ctx.globalAlpha = fade;
+          ctx.strokeStyle = '#f5d0fe';
+          ctx.lineWidth = 10 * fade;
+          ctx.beginPath(); ctx.moveTo(rod.x, rod.y - 460); ctx.lineTo(rod.x, rod.y); ctx.stroke();
+        }
+        ctx.restore();
       }
-      ctx.restore();
     }
 
     // 5. Thermal Arc Blade slashes

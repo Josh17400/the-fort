@@ -154,6 +154,10 @@
   // ==================== VISUAL ENGINE (PBR-SAFE OFFSCREEN BAKERS + 2-BONE IK) ====================
   const visuals = (function createApexVisuals() {
     const sides = [-1, 1];
+    // WREC ultimately stores coordinates and light parameters as float32.
+    const finite = n => Number.isFinite(n) && Number.isFinite(Math.fround(n));
+    const validPoint = p => p && finite(p.x) && finite(p.y);
+    const drawScale = u => finite(u.scale) && u.scale > 0 ? u.scale : 1;
     const sat = x => min(1, max(0, x || 0));
     const tier = u => min(3, max(1, floor(u.lv || 1)));
     const smooth = x => x * x * (3 - 2 * x);
@@ -165,7 +169,9 @@
     const arcLight = [0.65, 0.45, 1.35];
 
     function emitLight(fn, x, y, radius, rgb, power) {
-      if (typeof fn === 'function' && power > 0.01) {
+      if (typeof fn === 'function' && power > 0.01 && radius > 0 &&
+          finite(x) && finite(y) && finite(radius) && finite(power) &&
+          finite(rgb[0]) && finite(rgb[1]) && finite(rgb[2])) {
         fn(x, y, radius, rgb[0], rgb[1], rgb[2], power);
       }
     }
@@ -173,15 +179,16 @@
       if (fn) emitLight(fn, u.x + x * cos(a) - y * sin(a), u.y + x * sin(a) + y * cos(a), radius, rgb, power);
     }
 
-    function at(c, x, y, angle, paint, sx = 1, sy = sx, alpha = 1) {
-      if (alpha <= 0) return;
+    // Fixed arguments let hot paths reuse painters without closures or rest arrays.
+    function at(c, x, y, angle, paint, sx = 1, sy = sx, alpha = 1, p0, p1, p2, p3, p4) {
+      if (!(alpha > 0) || !finite(x) || !finite(y) || !finite(angle) || !finite(sx) || !finite(sy)) return;
       c.save();
       try {
         c.translate(x, y);
         if (angle) c.rotate(angle);
         if (sx !== 1 || sy !== 1) c.scale(sx, sy);
         if (alpha < 1) c.globalAlpha *= alpha;
-        paint();
+        paint(c, p0, p1, p2, p3, p4);
       } finally { c.restore(); }
     }
     function rect(c, color, x, y, w, h) { c.fillStyle = color; c.fillRect(x, y, w, h); }
@@ -220,30 +227,32 @@
         c.globalAlpha = a * power * 0.48; oval(c, color, x, y, r * 0.34);
       } finally { c.globalAlpha = a; c.globalCompositeOperation = blend; }
     }
+    function paintFlare(c, hot) {
+      glow(c, hot ? amber : blue, 0, 0, 1.25);
+      c.globalCompositeOperation = 'lighter';
+      c.beginPath(); c.moveTo(-0.22, 0); c.lineTo(0.16, -0.31); c.lineTo(1.65, 0); c.lineTo(0.16, 0.31); c.closePath();
+      c.fillStyle = hot ? gold : cyan; c.fill();
+      c.beginPath(); c.moveTo(0, -0.15); c.lineTo(1.1, 0); c.lineTo(0, 0.15); c.closePath();
+      c.fillStyle = ice; c.fill();
+      line(c, ice, 0.09, 0.09, -0.72, 0.09, 0.72);
+      oval(c, ice, 0.1, 0, 0.21);
+    }
     function flare(c, x, y, size, heat, hot = false) {
       if (heat <= 0) return;
       const r = size * (0.45 + 0.55 * heat);
-      at(c, x, y, 0, () => {
-        glow(c, hot ? amber : blue, 0, 0, 1.25);
-        c.globalCompositeOperation = 'lighter';
-        c.beginPath(); c.moveTo(-0.22, 0); c.lineTo(0.16, -0.31); c.lineTo(1.65, 0); c.lineTo(0.16, 0.31); c.closePath();
-        c.fillStyle = hot ? gold : cyan; c.fill();
-        c.beginPath(); c.moveTo(0, -0.15); c.lineTo(1.1, 0); c.lineTo(0, 0.15); c.closePath();
-        c.fillStyle = ice; c.fill();
-        line(c, ice, 0.09, 0.09, -0.72, 0.09, 0.72);
-        oval(c, ice, 0.1, 0, 0.21);
-      }, r, r, min(1, heat * 2.5));
+      at(c, x, y, 0, paintFlare, r, r, min(1, heat * 2.5), hot);
+    }
+    function paintJet(c, hot) {
+      c.globalCompositeOperation = 'lighter';
+      c.beginPath(); c.moveTo(0, -1); c.lineTo(-1, 0); c.lineTo(0, 1); c.closePath();
+      c.fillStyle = hot ? 'rgba(255,75,13,.48)' : 'rgba(4,103,255,.58)'; c.fill();
+      c.beginPath(); c.moveTo(0, -0.65); c.lineTo(-0.71, 0); c.lineTo(0, 0.65); c.closePath();
+      c.fillStyle = hot ? gold : cyan; c.fill();
+      c.beginPath(); c.moveTo(0, -0.42); c.lineTo(-0.38, 0); c.lineTo(0, 0.42); c.closePath();
+      c.fillStyle = ice; c.fill();
     }
     function jet(c, x, y, length, width, hot) {
-      at(c, x, y, 0, () => {
-        c.globalCompositeOperation = 'lighter';
-        c.beginPath(); c.moveTo(0, -1); c.lineTo(-1, 0); c.lineTo(0, 1); c.closePath();
-        c.fillStyle = hot ? 'rgba(255,75,13,.48)' : 'rgba(4,103,255,.58)'; c.fill();
-        c.beginPath(); c.moveTo(0, -0.65); c.lineTo(-0.71, 0); c.lineTo(0, 0.65); c.closePath();
-        c.fillStyle = hot ? gold : cyan; c.fill();
-        c.beginPath(); c.moveTo(0, -0.42); c.lineTo(-0.38, 0); c.lineTo(0, 0.42); c.closePath();
-        c.fillStyle = ice; c.fill();
-      }, length, width);
+      at(c, x, y, 0, paintJet, length, width, 1, hot);
     }
 
     // Offscreen sprite cache: Hi-DPI up to 256px (fits ChaosGL2 hot Page 0 <=256px bucket!)
@@ -323,7 +332,8 @@
       oval(c, color, x, y, r * 0.32);
     }
     function chevron(c, x, y, size, color) {
-      path(c, [x - size * 0.6, y - size, x, y, x - size * 0.6, y + size]);
+      c.beginPath();
+      c.moveTo(x - size * 0.6, y - size); c.lineTo(x, y); c.lineTo(x - size * 0.6, y + size);
       stroke(c, color, size * 0.46);
     }
 
@@ -355,7 +365,7 @@
       }));
     }
     function drawRoboSoldier(c, r, time = 0, isAAA, submitLight, heavyLoad) {
-      const a = r.ang || 0, lv = tier(r), scale = (1 + 0.055 * (lv - 1)) * (r.scale || 1);
+      const a = r.ang || 0, lv = tier(r), scale = (1 + 0.055 * (lv - 1)) * drawScale(r);
       const phase = r.stridePhase || 0, step = sin(phase) * 2.55 * sat(r.speed ?? 1);
       const L = sat(r.recoilL), R = sat(r.recoilR);
       const bodySpr = bakeRoboBody(lv), rifleSpr = bakeRifle(lv);
@@ -373,10 +383,8 @@
           stroke(c, ink, 2.45);
           stroke(c, steel, 1.38);
           pivot(c, elbow, 5.15 * s, 1.08, cyan);
-          at(c, hand + 1, 4.9 * s, 0, () => {
-            stamp(c, rifleSpr);
-            if (kick > 0.05) flare(c, 4.5, 0, 3.2, kick);
-          });
+          at(c, hand + 1, 4.9 * s, 0, stamp, 1, 1, 1, rifleSpr);
+          if (kick > 0.05) flare(c, hand + 5.5, 4.9 * s, 3.2, kick);
         }
         stamp(c, bodySpr);
         if (!heavyLoad) glow(c, cyan, 2.2, 0, 2.4, 0.55 + 0.18 * sin(time * 5));
@@ -413,7 +421,7 @@
     }
     function link(c, x, y, X, Y, shin) {
       at(c, (x + X) / 2, (y + Y) / 2, atan2(Y - y, X - x),
-        () => stamp(c, bakeLink(shin)), hypot(X - x, Y - y) / 8.5, 1);
+        stamp, hypot(X - x, Y - y) / 8.5, 1, 1, bakeLink(shin));
     }
     function leg(c, m, s) {
       const phase = (m.stepPhase || 0) + (s < 0 ? PI : 0);
@@ -422,7 +430,8 @@
       const x = -5 + sin(phase) * 8 * speed, y = s * (15.2 + 1.3 * lift);
       oval(c, 'rgba(0,6,14,.45)', x + 1, y + 1, 6.5, 4.3);
       const fx = x - 1.4 * lift, fy = y - 1.7 * lift;
-      at(c, fx, fy, s * (0.12 + lift * 0.16), () => stamp(c, bakeFoot()), 1 + 0.14 * lift);
+      const scale = 1 + 0.14 * lift;
+      at(c, fx, fy, s * (0.12 + lift * 0.16), stamp, scale, scale, 1, bakeFoot());
       // Analytic 2-bone IK circle intersection
       const dx = fx - hx, dy = fy - hy, d = max(0.001, hypot(dx, dy));
       const thigh = 8.6, shin = 8.1;
@@ -437,9 +446,7 @@
       line(c, navy, 2.18, -1.4, 3 * s, (kx + 1) / 2, (ky + 3 * s) / 2);
       const stomp = max(0, 1 - abs(cos(phase)) * 4) * speed;
       if (stomp && sin(phase) > 0) {
-        at(c, x, y, 0, () => {
-          ring(c, 'rgba(223,218,182,.55)', 0.9, 0, 0, 8 - 3 * stomp);
-        }, 1, 0.74, stomp);
+        at(c, x, y, 0, ring, 1, 0.74, stomp, 'rgba(223,218,182,.55)', 0.9, 0, 0, 8 - 3 * stomp);
       }
     }
     function tubes(c, count, heat, side = 1) {
@@ -502,22 +509,35 @@
         rect(c, gold, -4, -2.48, 1, 4.96);
       }));
     }
-    function cannon(c, lv, s, recoil, time) {
-      at(c, 10.3 - 3 * recoil, 11.45 * s, 0, () => {
-        stamp(c, bakeCannon(lv));
-        if (lv === 1) {
-          for (let i = 0; i < 3; i++) {
-            const a = time * 15 + recoil * 12 + i * TAU / 3;
-            if (cos(a) > -0.38) {
-              const y = 1.72 * sin(a);
-              line(c, cos(a) > 0.62 ? silver : steel, 0.65, 0, y, 4.52, y);
-              line(c, steel, 0.62, 5.6, y, 7.27, y);
-            }
+    function cannon(c, lv, s, recoil, time, q) {
+      stamp(c, bakeCannon(lv));
+      if (lv === 1) {
+        for (let i = 0; i < 3; i++) {
+          const a = time * 15 + recoil * 12 + i * TAU / 3;
+          if (cos(a) > -0.38) {
+            const y = 1.72 * sin(a);
+            line(c, cos(a) > 0.62 ? silver : steel, 0.65, 0, y, 4.52, y);
+            line(c, steel, 0.62, 5.6, y, 7.27, y);
           }
-          if (recoil) glow(c, cyan, 8, 0, 5, recoil);
-        } else glow(c, blue, 3, 0, 4.2, 0.65 + 0.28 * sin(time * 8 + s));
-        flare(c, 8.25, 0, lv === 1 ? 5 : 8.5, recoil, lv === 1);
-      });
+        }
+        if (recoil) glow(c, amber, 8, 0, 5, recoil);
+      } else {
+        glow(c, blue, 3, 0, 4.2 + q * 2, 0.48 + 0.16 * sin(time * 8 + s) + q * 0.52);
+        if (q > 0) {
+          // Sequentially excite the five windings on the baked barrel.
+          const alpha = c.globalAlpha;
+          c.globalCompositeOperation = 'lighter';
+          for (let i = 0; i < 5; i++) {
+            const heat = sat(q * 6 - i);
+            if (!heat) break;
+            c.globalAlpha = alpha * heat * (0.42 + 0.22 * pulse(time * 30 - i));
+            rect(c, cyan, -1.18 + i * 1.45, -2.55, 1.14, 5.1);
+          }
+          c.globalAlpha = alpha;
+          glow(c, cyan, 7.7, 0, 2.5 + q * 2, q * q * 0.86);
+        }
+      }
+      flare(c, 8.25, 0, lv === 1 ? 5 : 8.5, recoil, lv === 1);
     }
     function bakeDome() {
       return slots.dome || (slots.dome = bake('dome', 1, 64, 64, c => {
@@ -564,7 +584,9 @@
           brackets(c, gold, 1.1, 7.8, 8, 0, 0.46);
         });
         at(c, 0, sink, a, () => {
-          for (const s of sides) cannon(c, lv, s, s < 0 ? L : R, time);
+          const q = sat(m.coilCharge);
+          at(c, 10.3 - 3 * L, -11.45, 0, cannon, 1, 1, 1, lv, -1, L, time, q);
+          at(c, 10.3 - 3 * R, 11.45, 0, cannon, 1, 1, 1, lv, 1, R, time, q);
           stamp(c, bakeMechTorso(lv));
           if (heat) for (const s of sides) tubes(c, lv + 1, heat, s);
           glow(c, cyan, 0, 0, 5.5, 0.67 + 0.26 * beat);
@@ -572,9 +594,10 @@
         });
       }, scale);
       emitLight(lamp, m.x, m.y + sink * scale, 48 + flash * 18, cold, 0.85 + 0.24 * beat + flash);
-      if (f) {
+      // Plasma muzzle lights are paired with their impacts in drawApexFx.
+      if (lv === 1 && f) {
         offsetLight(lamp, m, a, (18.55 - 3 * f) * scale, (R > L ? 11.45 : -11.45) * scale,
-          lv === 1 ? 32 : 46, lv === 1 ? sun : cold, 1.65 * f);
+          32, sun, 1.65 * f);
       } else if (heat) {
         offsetLight(lamp, m, a, -6 * scale, 0, 32, warm, heat * 1.2);
       }
@@ -627,7 +650,8 @@
       emitLight(lamp, m.x + x, m.y - z, 75, cold, 2.2);
     }
     function drawCombatMech(c, m, time = 0, isAAA, submitLight) {
-      const lv = tier(m), lamp = isAAA && submitLight, baseScale = m.scale || 1;
+      if (!finite(time)) time = 0;
+      const lv = tier(m), lamp = isAAA && submitLight, baseScale = drawScale(m);
       at(c, m.x, m.y, 0, () => {
         if (m.dropT > 0.55) return descent(c, m, time, lamp);
         if (m.dropT > 0) {
@@ -709,15 +733,18 @@
         rack(c, lv, 0);
       }));
     }
+    const truckAxles = [-11, -4.65, 4.6, 10.9];
     function drawMlrsTruck(c, u, time = 0, isAAA, submitLight) {
-      const lv = tier(u), a = u.ang || 0, pod = u.podAng ?? a, sc = u.scale || 1;
+      const lv = tier(u), a = u.ang || 0, pod = u.podAng ?? a, sc = drawScale(u);
       const f = sat(u.fl), kick = sat(u.recoil), steer = max(-0.55, min(0.55, u.steer || 0));
       const x = u.x - 5 * sc * cos(a) - 1.7 * sc * kick * cos(pod);
       const y = u.y - 5 * sc * sin(a) - 1.7 * sc * kick * sin(pod);
       at(c, u.x, u.y, a, () => {
         oval(c, 'rgba(0,7,16,.44)', 0.8, 1.2, 16.6, 8.48);
-        for (const s of sides) for (const axle of [-11, -4.65, 4.6, 10.9]) {
-          at(c, axle, 5.86 * s, axle > 0 ? steer * (axle > 6 ? 1 : 0.72) : 0, () => stamp(c, bakeTire()));
+        const tire = bakeTire();
+        for (let s = -1; s <= 1; s += 2) for (let i = 0; i < truckAxles.length; i++) {
+          const axle = truckAxles[i];
+          at(c, axle, 5.86 * s, axle > 0 ? steer * (axle > 6 ? 1 : 0.72) : 0, stamp, 1, 1, 1, tire);
         }
         at(c, -0.7 * kick * cos(pod - a), -0.7 * kick * sin(pod - a), 0, () => stamp(c, bakeMlrsHull(lv)),
           1 - 0.042 * kick, 1 - 0.085 * kick);
@@ -797,36 +824,56 @@
         rect(c, '#030916', -24, -25, 48, 50);
       }));
     }
-    function drawStealthVtol(c, v, time = 0, isAAA, submitLight) {
-      const lv = tier(v), a = v.ang || 0, bank = max(-1, min(1, v.bank || 0)), sc = v.scale || 1;
-      const squash = 1 - 0.22 * abs(bank), f = sat(v.railFl);
-      if (!v.noShadow) {
-        at(c, v.x + 36, v.y + 42, a, () => stamp(c, bakeVtolShadow(lv)), sc, sc * squash, 0.42);
+    function paintNacelle(c, lv, time, bank, s) {
+      jet(c, -8.15, 0, 12 + 2 * sin(39 * time + s) + 1.5 * sin(61 * time), 3.05, false);
+      stamp(c, bakeVtolNacelle(lv));
+      at(c, 0.62, 0, s * time * 22, stamp, 1, 0.92 - 0.14 * abs(bank), 1, bakeRotor());
+      glow(c, blue, -8, 0, 5, 0.89);
+      const strobe = Math.pow(pulse(time * 7 + s * 0.47), 12);
+      const nav = s < 0 ? '#ff393b' : '#41ff92';
+      oval(c, nav, 2, 4.52 * s, 0.86);
+      glow(c, nav, 2, 4.52 * s, 3.6, strobe);
+      if (strobe > 0.68) oval(c, ice, 2, 4.52 * s, 0.57);
+    }
+    function paintVtol(c, lv, time, bank, q, flash) {
+      stamp(c, bakeVtolHull(lv));
+      line(c, ice, 0.48, 4.6, bank * 1.4 - 1, 6.8, bank * 1.4 - 1.25);
+      for (let s = -1; s <= 1; s += 2) {
+        const tilt = -0.18 * bank + 0.042 * sin(time * 2.6 + s);
+        at(c, 3, s * 18.8, tilt, paintNacelle, 1, 1, 1, lv, time, bank, s);
       }
-      at(c, v.x, v.y, a, () => {
-        stamp(c, bakeVtolHull(lv));
-        line(c, ice, 0.48, 4.6, bank * 1.4 - 1, 6.8, bank * 1.4 - 1.25);
-        for (const s of sides) {
-          const tilt = -0.18 * bank + 0.042 * sin(time * 2.6 + s);
-          at(c, 3, s * 18.8, tilt, () => {
-            jet(c, -8.15, 0, 12 + 2 * sin(39 * time + s) + 1.5 * sin(61 * time), 3.05, false);
-            stamp(c, bakeVtolNacelle(lv));
-            at(c, 0.62, 0, s * time * 22, () => stamp(c, bakeRotor()), 1, 0.92 - 0.14 * abs(bank));
-            glow(c, blue, -8, 0, 5, 0.89);
-            const strobe = Math.pow(pulse(time * 7 + s * 0.47), 12);
-            const nav = s < 0 ? '#ff393b' : '#41ff92';
-            oval(c, nav, 2, 4.52 * s, 0.86);
-            glow(c, nav, 2, 4.52 * s, 3.6, strobe);
-            if (strobe > 0.68) oval(c, ice, 2, 4.52 * s, 0.57);
-          });
+      glow(c, cyan, -13, 0, 3.1, Math.pow(pulse(time * 7 + PI), 8));
+      glow(c, cyan, 20.34, 0, 2 + 2.7 * pulse(time * 5), 0.6 + 0.34 * q);
+      if (q > 0) {
+        const alpha = c.globalAlpha, drive = q * q;
+        c.globalCompositeOperation = 'lighter';
+        c.globalAlpha = alpha * q;
+        c.beginPath();
+        c.moveTo(12, -2.55); c.lineTo(16, -1.24); c.lineTo(21.4, -1.24);
+        c.moveTo(12, 2.55); c.lineTo(16, 1.24); c.lineTo(21.4, 1.24);
+        stroke(c, 'rgba(9,125,255,.48)', 2.1 + drive);
+        stroke(c, cyan, 0.52 + drive * 0.48);
+        for (let i = 0; i < 3; i++) {
+          const t = (q * 0.54 + drive * 0.78 + i / 3) % 1;
+          chevron(c, 11.7 + t * 9.6, 0, 2.5 - t * 1.54, cyan);
         }
-        glow(c, cyan, -13, 0, 3.1, Math.pow(pulse(time * 7 + PI), 8));
-        glow(c, cyan, 20.34, 0, 2 + 2.7 * pulse(time * 5), 0.83);
-        flare(c, 21.38, 0, 8, f);
-      }, sc, sc * squash);
+        ring(c, cyan, 0.62 + 0.46 * drive, 21, 0, 6.8 - 5 * q);
+        glow(c, blue, 21, 0, 4.2 + drive * 3.1, 0.9);
+        c.globalAlpha = alpha;
+      }
+      flare(c, 21.38, 0, 8, flash);
+    }
+    function drawStealthVtol(c, v, time = 0, isAAA, submitLight) {
+      if (!finite(time)) time = 0;
+      const lv = tier(v), a = v.ang || 0, bank = max(-1, min(1, v.bank || 0)), sc = drawScale(v);
+      const squash = 1 - 0.22 * abs(bank), q = sat(v.railCharge);
+      if (!v.noShadow) {
+        at(c, v.x + 36, v.y + 42, a, stamp, sc, sc * squash, 0.42, bakeVtolShadow(lv));
+      }
+      at(c, v.x, v.y, a, paintVtol, sc, sc * squash, 1, lv, time, bank, q, sat(v.railFl));
       if (isAAA) {
         offsetLight(submitLight, v, a, -8 * sc, 0, 52, cold, 0.85 + 0.14 * sin(time * 39));
-        if (f) offsetLight(submitLight, v, a, 21 * sc, 0, 56, cold, f * 2.1);
+        if (q) offsetLight(submitLight, v, a, 21 * sc, 0, 19 + q * 17, cold, q * q * 0.68);
       }
     }
 
@@ -859,70 +906,192 @@
       }));
     }
     const noise = n => { const v = sin(n * 41.73) * 43758.5453; return v - floor(v); };
-    function chain(c, pts, strength, time) {
-      const tick = floor(time * 24);
-      at(c, 0, 0, 0, () => {
-        c.globalCompositeOperation = 'lighter';
-        for (let i = 1; i < pts.length; i++) {
-          const a = pts[i - 1], b = pts[i], dx = b.x - a.x, dy = b.y - a.y;
-          const d = hypot(dx, dy);
-          if (d < 0.01) continue;
-          const count = min(48, max(3, ceil(d / 6))), seed = tick + i * 137 + a.x * 0.31 + a.y;
-          const nx = -dy / d, ny = dx / d;
-          c.beginPath(); c.moveTo(a.x, a.y);
-          let bx = (a.x + b.x) * 0.5, by = (a.y + b.y) * 0.5;
-          for (let j = 1; j < count; j++) {
-            const f = j / count, zig = (noise(seed + j * 7) - 0.5) * min(8, d * 0.25);
-            const x = a.x + dx * f + nx * zig, y = a.y + dy * f + ny * zig;
-            c.lineTo(x, y);
-            if (j === floor(count / 2)) { bx = x; by = y; }
-          }
-          c.lineTo(b.x, b.y);
-          stroke(c, 'rgba(107,53,255,.24)', 9);
-          stroke(c, 'rgba(36,166,255,.42)', 5.2);
-          stroke(c, cyan, 2.38);
-          stroke(c, ice, 1.04);
-          const k = min(d * 0.28, 11) * (noise(seed) > 0.5 ? -1 : 1);
-          c.beginPath();
-          c.moveTo(bx, by);
-          c.lineTo(bx + nx * k * 0.6 + dx * 0.04, by + ny * k * 0.6 + dy * 0.04);
-          c.lineTo(bx + nx * k * 0.52 + dx * 0.1, by + ny * k * 0.52 + dy * 0.1);
-          c.lineTo(bx + nx * k + dx * 0.15, by + ny * k + dy * 0.15);
-          stroke(c, cyan, 0.77);
-          glow(c, violet, b.x, b.y, 8);
-          oval(c, ice, b.x, b.y, 2);
-          for (let j = 0; j < 5; j++) {
-            const aa = j * TAU / 5 + seed, r = 3 + 5 * noise(seed + j);
-            line(c, cyan, 0.85, b.x, b.y, b.x + cos(aa) * r, b.y + sin(aa) * r);
-          }
-        }
-      }, 1, 1, strength);
-    }
     const remaining = fx => sat((fx.life ?? 1) / (fx.max || 1));
-    function drawPlasmaSpire(c, sp, time = 0, isAAA, submitLight) {
-      const lv = tier(sp), q = smooth(sat(sp.charge)), spin = time * 2.3, sc = sp.scale || 1;
-      at(c, sp.x, sp.y, 0, () => {
-        oval(c, 'rgba(0,5,13,.49)', 1, 2, 14, 13.6);
-        stamp(c, bakeSpireBase(lv));
-        at(c, 0, 0, sp.ang || 0, () => stamp(c, bakeSpireHead(lv)));
-        brackets(c, violet, 0.86 + q * 0.56, 5 + q * 8, 3, spin, 0.77);
-        brackets(c, cyan, 0.64 + q * 0.43, 5.8 + q * 5.5, 6, -spin, 0.56);
-        glow(c, violet, 0, 0, 6 + q * 7);
-        glow(c, cyan, 0, 0, 4 + q * 4);
-        oval(c, cyan, 0, 0, 2.48 + 1.47 * q);
-        oval(c, ice, -0.44, -0.44, 1.46 + 1.17 * q + 0.21 * sin(time * 11));
-      }, sc);
-      let peak = 0, node;
-      if (sp.beams) for (const beam of sp.beams) {
-        const f = sqrt(remaining(beam)), pts = beam.pts;
+
+    // Append a crooked leader to the current path. Bend is relative to its length.
+    function filament(c, x, y, dx, dy, bend, seed) {
+      const k = bend * (noise(seed) < 0.5 ? -1 : 1);
+      const u = k * (0.42 + noise(seed + 1)), v = k * (0.28 + noise(seed + 2));
+      c.moveTo(x, y);
+      c.lineTo(x + dx * 0.32 - dy * u, y + dy * 0.32 + dx * u);
+      c.lineTo(x + dx * 0.53 + dy * v, y + dy * 0.53 - dx * v);
+      c.lineTo(x + dx * 0.78 - dy * k * 0.48, y + dy * 0.78 + dx * k * 0.48);
+      c.lineTo(x + dx, y + dy);
+    }
+
+    // One batched fan of streaks. The seed stays fixed as the fronts travel outward.
+    function sparkSpray(c, x, direction, seed, age, count, spread, reach, color, width, hotCore = false) {
+      const travel = age * (2 - age);
+      c.beginPath();
+      for (let j = 0; j < count; j++) {
+        const s = seed + j * 17;
+        const a = direction + spread * ((j + 0.16 + 0.68 * noise(s)) * 2 / count - 1);
+        const ux = cos(a), uy = sin(a), speed = reach * (0.54 + 0.58 * noise(s + 3));
+        const start = 1.6 + travel * speed, end = start + speed * (0.56 - age * 0.35);
+        c.moveTo(x + ux * start, uy * start);
+        c.lineTo(x + ux * end, uy * end);
+      }
+      stroke(c, color, width);
+      if (hotCore) stroke(c, ice, 0.46);
+    }
+
+    function paintSpire(c, sp, time, q, heavyLoad) {
+      const lv = tier(sp), angle = finite(sp.ang) ? sp.ang : 0;
+      const heat = smooth(sat((q - 0.45) / 0.55)), q2 = q * q;
+      // Advance by accumulated turns as charge rises. This stays smooth even late in a run.
+      const turns = q2 * (0.4 + 1.6 * q2), spin = time * 2.4 + turns * TAU;
+      const phase = time * 1.7 + turns * 2.3, tick = floor(phase * 3);
+      const beat = pulse(spin * 2 + time * 4), alpha = c.globalAlpha;
+      oval(c, 'rgba(0,5,13,.49)', 1, 2, 14, 13.6);
+      stamp(c, bakeSpireBase(lv));
+      at(c, 0, 0, angle, stamp, 1, 1, 1, bakeSpireHead(lv));
+
+      c.globalCompositeOperation = 'lighter';
+      c.globalAlpha = alpha * (0.36 + 0.44 * q + 0.18 * beat);
+      brackets(c, violet, 0.82 + q * 0.58, 16.4 - 10.6 * q2, 3, spin, 0.72);
+      c.globalAlpha = alpha * (0.42 + 0.34 * q + 0.19 * (1 - beat));
+      brackets(c, cyan, 0.62 + q * 0.48, 13.7 - 9.1 * q2, 6, -spin * 1.5, 0.51);
+
+      // The three heated tracks follow the actual emitter tips on the rotating head.
+      c.globalAlpha = alpha * (0.12 + 0.26 * q + 0.39 * heat);
+      c.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const a = angle + i * TAU / 3, ux = cos(a), uy = sin(a);
+        c.moveTo(ux * 5, uy * 5); c.lineTo(ux * 11.35, uy * 11.35);
+      }
+      stroke(c, 'rgba(79,59,255,.48)', 3.4 + 1.2 * heat);
+      stroke(c, cyan, 0.68 + 0.9 * heat);
+      const count = q <= 0.45 ? 3 : heavyLoad ? 4 : 4 + floor(heat * 2.5);
+      for (let i = 0; i < count; i++) {
+        const tip = i < 3, a = tip ? angle + i * TAU / 3 : (i - 3) * PI * 0.75;
+        const ux = cos(a), uy = sin(a), r = tip ? 11.28 : 13.1;
+        const t = (phase + i * 0.38197) % 1, span = (r - 2.5) * min(1, 0.21 + 1.22 * t);
+        const seed = tick + i * 47;
+        c.globalAlpha = alpha * (0.14 + 0.32 * q + 0.54 * heat);
+        if (tip) glow(c, blue, ux * r, uy * r, 2.15 + heat * 2.1, 0.82);
+        c.beginPath();
+        filament(c, ux * r, uy * r, -ux * span, -uy * span, 0.17 + 0.13 * heat, seed);
+        stroke(c, tip ? violet : cyan, 0.64 + heat * 0.62);
+        c.globalAlpha *= 0.34 + 0.48 * t;
+        stroke(c, ice, 0.32 + heat * 0.34);
+        oval(c, cyan, ux * (r - span), uy * (r - span), 0.48 + 0.58 * q);
+      }
+
+      if (q > 0.78) {
+        const runaway = (q - 0.78) / 0.22;
+        c.globalAlpha = alpha * (0.25 + 0.69 * runaway);
+        c.beginPath();
+        for (let i = 0; i < (heavyLoad ? 4 : 7); i++) {
+          const seed = tick * 5 + i * 13;
+          const a = i < 3 ? angle + i * TAU / 3 : spin + (i - 3) * PI / 2;
+          const dir = a + (noise(seed) - 0.5) * 1.3;
+          const r = i < 3 ? 11.28 : 3, length = (2.8 + 5.2 * noise(seed + 2)) * (0.6 + runaway);
+          filament(c, r * cos(a), r * sin(a), length * cos(dir), length * sin(dir), 0.18, seed);
+        }
+        stroke(c, 'rgba(119,76,255,.53)', 1.76);
+        stroke(c, cyan, 0.69);
+      }
+      c.globalAlpha = alpha;
+      glow(c, violet, 0, 0, 6 + q * 7, 0.36 + q * 0.46);
+      glow(c, cyan, 0, 0, 4 + q * 3, 0.26 + 0.46 * heat);
+      c.globalCompositeOperation = 'source-over';
+      oval(c, cyan, 0, 0, 2.48 + 1.22 * q);
+      oval(c, ice, -0.44, -0.44, 1.22 + 0.78 * q + 0.32 * beat);
+    }
+
+    function fork(c, x, y, length, side, seed, width, capillary) {
+      const dx = length * (0.25 + 0.74 * noise(seed)), dy = length * side;
+      const bx = x + dx * (0.24 + 0.57 * noise(seed + 3)), by = y + dy * 0.55;
+      c.beginPath();
+      filament(c, x, y, bx - x, by - y, 0.19, seed);
+      stroke(c, 'rgba(65,122,255,.38)', width * 2.6);
+      stroke(c, cyan, width);
+      c.beginPath();
+      filament(c, bx, by, dx * (0.9 - 0.84 * noise(seed + 2)), dy * 0.43, 0.17, seed + 4);
+      if (capillary) filament(c, bx, by, -dx * 0.48, dy * 0.37, 0.18, seed + 9);
+      stroke(c, 'rgba(144,208,255,.86)', width * 0.63);
+    }
+
+    // Re-evaluate only the fork roots so each is welded to a step in the main stroke.
+    function channelX(j, step, seed) {
+      return step * (j + (noise(seed - j * 13) - 0.5) * 0.66);
+    }
+    function channelY(j, count, amplitude, seed) {
+      const t = j / count;
+      return amplitude * (sin(PI * t) * sin(t * 12 + seed * 0.19) * 0.55 + noise(seed + j * 7) - 0.5);
+    }
+    function paintHop(c, d, seed, age, width, heavyLoad) {
+      c.globalCompositeOperation = 'lighter';
+      const snap = seed + floor(age * 10), f = 1 - age;
+      if (d > 0.01) {
+        const count = min(heavyLoad ? 28 : 48, max(5, ceil(d / (heavyLoad ? 8 : 5.6))));
+        const step = d / count, amplitude = min(10, d * 0.2);
+        c.beginPath(); c.moveTo(0, 0);
+        for (let j = 1; j < count; j++) {
+          c.lineTo(channelX(j, step, snap), channelY(j, count, amplitude, snap));
+        }
+        c.lineTo(d, 0);
+        stroke(c, 'rgba(116,58,255,.22)', 10.8 * width);
+        stroke(c, 'rgba(36,178,255,.46)', 5.8 * width);
+        stroke(c, cyan, 2.48 * width);
+        stroke(c, ice, 0.94 * width + 0.16);
+        const branches = heavyLoad ? 2 : d > 54 ? 3 : 2;
+        const side = noise(snap) < 0.5 ? -1 : 1;
+        for (let j = 0; j < branches; j++) {
+          const key = snap + j * 23;
+          const k = max(1, floor(count * (j + 0.26 + noise(key) * 0.56) / branches));
+          const span = min(23, d * 0.35) * (0.48 + 0.67 * noise(key + 7));
+          fork(c, channelX(k, step, snap), channelY(k, count, amplitude, snap), span, j & 1 ? -side : side,
+            key, 0.53 + width * 0.47, !heavyLoad && j === 0 && d > 38);
+        }
+      }
+
+      // This frame's local +X is the incoming direction. Even coincident hits splash.
+      const r = 3.1 + 13 * age * (2 - age);
+      ring(c, 'rgba(103,76,255,.42)', 1.4 + 2.1 * f, d, 0, r);
+      ring(c, cyan, 0.68 + 0.65 * f, d, 0, r);
+      const arcs = heavyLoad ? 3 : 4;
+      c.beginPath();
+      for (let j = 0; j < arcs; j++) {
+        const a = j * TAU / arcs + seed + age * 2.7 + noise(snap + j) * 0.62;
+        const dx = cos(a), dy = sin(a), span = (4.1 + r * 0.56) * (0.76 + noise(snap - j) * 0.6);
+        filament(c, d + dx * 1.4, dy * 1.4, span * dx, span * dy, 0.22, snap + j);
+      }
+      stroke(c, 'rgba(145,180,255,.96)', 0.86 + f * 0.28);
+      sparkSpray(c, d, 0, seed, age, heavyLoad ? 3 : 6, 1.43, 18, cyan, 0.68 + f * 0.42);
+      glow(c, violet, d, 0, 6.6 + 3 * f, 0.79);
+      oval(c, cyan, d, 0, 2.1 + f, 1.42 + 0.64 * f);
+      oval(c, ice, d, 0, 1.1 + f * 0.38);
+    }
+    function chain(c, pts, f, heavyLoad, lamp) {
+      const age = 1 - f, surge = sat(1 - age / 0.18);
+      const restrike = Math.pow(pulse(age * TAU * 4.6), 4);
+      const flash = surge + (1 - surge) * restrike * 0.78;
+      const current = sqrt(f) * (0.61 + 0.39 * flash);
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        if (!validPoint(a) || !validPoint(b)) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, d = hypot(dx, dy);
+        const seed = b.x * 0.31 + b.y + i * 137;
+        if (!finite(d) || !finite(seed)) continue;
+        const hopIdx = i - 1, taper = 1 / (1 + 0.06 * hopIdx);
+        const width = taper * (0.78 + 0.38 * flash + 0.26 * surge);
+        at(c, a.x, a.y, atan2(dy, dx), paintHop, 1, 1, current * taper, d, seed, age, width, heavyLoad);
+        if (i <= 6) emitLight(lamp, b.x, b.y, (24 + current * 27) * taper, cold, 0.011 + 1.56 * current * taper);
+      }
+      return current;
+    }
+    function drawPlasmaSpire(c, sp, time = 0, isAAA, submitLight, heavyLoad) {
+      if (!validPoint(sp)) return;
+      const q = sat(sp.charge), sc = drawScale(sp), lamp = isAAA && submitLight;
+      at(c, sp.x, sp.y, 0, paintSpire, sc, sc, 1, sp, finite(time) ? time : 0, q, heavyLoad);
+      let peak = 0;
+      if (sp.beams) for (let i = 0; i < sp.beams.length; i++) {
+        const beam = sp.beams[i], f = remaining(beam), pts = beam.pts;
         if (!f || !pts || pts.length < 2) continue;
-        chain(c, pts, f, time);
-        if (f > peak) { peak = f; node = pts[pts.length - 1]; }
+        peak = max(peak, chain(c, pts, f, heavyLoad, lamp));
       }
-      if (isAAA) {
-        emitLight(submitLight, sp.x, sp.y, 38 + q * 22, arcLight, 0.45 + q * 0.95 + peak * 0.8);
-        if (node) emitLight(submitLight, node.x, node.y, 32, cold, peak * 1.2);
-      }
+      emitLight(lamp, sp.x, sp.y, 34 + q * 20 + peak * 24, arcLight, 0.36 + q * q * 0.82 + 1.24 * peak);
     }
 
     // ---- 6. CBRN Seal Emblem (Thumbnails & Sealed Unit Indicator) ----
@@ -950,32 +1119,136 @@
     }
 
     // ---- 7. Projectiles & Combat FX ----
-    function bolt(c, b) {
-      const f = remaining(b);
-      if (!f) return;
+    // Local +X runs from the muzzle to the hit. Signed lengths let the splash
+    // fan back toward the shooter without reflecting the live canvas transform.
+    function blastCone(c, x, length, half, bias, color) {
+      c.beginPath();
+      c.moveTo(x, 0);
+      c.lineTo(x + length * 0.3, -half);
+      c.lineTo(x + length, bias);
+      c.lineTo(x + length * 0.24, half * 0.82);
+      c.closePath(); c.fillStyle = color; c.fill();
+    }
+    function muzzleFlash(c, age, size, plasma) {
+      if (age >= 0.55) return;
+      const alpha = c.globalAlpha, t = age / 0.55, power = 1 - t;
+      const radius = size * (0.31 + 1.05 * t * (2 - t));
+      c.globalAlpha = alpha * power;
+      ring(c, plasma ? 'rgba(255,144,38,.42)' : 'rgba(28,146,255,.48)', size * 0.27, 0, 0, radius);
+      ring(c, plasma ? gold : cyan, 0.65 + power * 0.68, 0, 0, radius);
+      const length = size * (0.72 + 1.6 * power);
+      blastCone(c, 0, length, size * 0.88, 0, plasma ? 'rgba(255,117,21,.64)' : 'rgba(22,147,255,.6)');
+      blastCone(c, 0, length * 0.76, size * 0.46, 0, plasma ? gold : cyan);
+      oval(c, ice, 0, 0, size * 0.21, size * 0.29);
+      c.globalAlpha = alpha;
+    }
+    function machRing(c, r) {
+      // WREC handles a scaled full-circle stroke as one ring instance.
+      ring(c, 'rgba(23,127,255,.38)', 2.1, 0, 0, r);
+      ring(c, cyan, 1.08, 0, 0, r);
+    }
+    function railShaft(c, d, age, seed, pierceLength, heavyLoad) {
+      const f = 1 - age, w = 1.24 + 3.25 * f * f;
+      line(c, 'rgba(33,81,255,.16)', 7 + 1.9 * w, 0, 0, d, 0);
+      line(c, 'rgba(9,156,255,.4)', 3.3 + 1.42 * w, 0, 0, d, 0);
+      line(c, cyan, w, 0, 0, d, 0);
+      line(c, ice, 0.5 + 0.42 * w, 0, 0, d, 0);
+      if (finite(pierceLength) && pierceLength > d) {
+        line(c, 'rgba(22,143,255,.26)', w + 1.6, d, 0, pierceLength, 0);
+        line(c, 'rgba(128,244,255,.86)', w * 0.56, d, 0, pierceLength, 0);
+      }
+      const count = heavyLoad ? 3 : 4;
+      for (let i = 0; i < count; i++) {
+        const t = (i / count + age * 1.14) % 1, r = 3.72 + 3.48 * t + f * 1.4;
+        if (!heavyLoad) blastCone(c, d * t, -min(d * t, 2.5 * r), r, 0, 'rgba(47,172,255,.19)');
+        at(c, d * t, 0, 0, machRing, 0.38, 1, 0.66 + 0.3 * f, r);
+      }
+      if (!heavyLoad) {
+        const tick = seed + floor(age * 7);
+        c.beginPath();
+        for (let i = 0; i < 4; i++) {
+          const x = d * (i + noise(tick + i) * 0.56) * 0.24;
+          const y = (i & 1 ? -1 : 1) * (1.9 + w * 0.64);
+          const span = min(d - x, 34, d * 0.23);
+          filament(c, x, y, span, -y * 0.55, 0.075, tick + i);
+        }
+        stroke(c, 'rgba(112,221,255,.76)', 0.66);
+      }
+    }
+    function plasmaShaft(c, d, age, time, heavyLoad) {
+      const f = 1 - age, beat = pulse(time * 43), w = 1.35 + f * 1.75;
+      line(c, 'rgba(255,89,15,.2)', 9 + w + beat * 2, 0, 0, d, 0);
+      line(c, 'rgba(255,142,24,.42)', 3.6 + w, 0, 0, d, 0);
+      const turns = min(heavyLoad ? 4 : 6, max(1, d / 35));
+      const steps = ceil(turns * (heavyLoad ? 6 : 9)), radius = 2.34 + f * 1.55 + beat * 0.66;
+      for (let side = -1; side <= 1; side += 2) {
+        c.beginPath(); c.moveTo(0, 0);
+        for (let i = 1; i < steps; i++) {
+          const t = i / steps, envelope = min(1, t * 9, (1 - t) * 9);
+          const y = radius * envelope * sin(TAU * (turns * t - age * 1.54));
+          c.lineTo(t * d, side * y);
+        }
+        c.lineTo(d, 0);
+        stroke(c, side < 0 ? gold : cyan, 0.92 + 0.48 * f);
+      }
+      line(c, 'rgba(65,228,255,.8)', w, 0, 0, d, 0);
+      line(c, ice, 0.62 + 0.32 * w, 0, 0, d, 0);
+    }
+    function moltenImpact(c, d, seed, age, plasma, heavyLoad) {
+      const f = 1 - age, radius = 3.6 + (plasma ? 15 : 19) * age * (2 - age);
+      const tint = plasma ? gold : cyan;
+      ring(c, plasma ? 'rgba(255,102,19,.32)' : 'rgba(40,144,255,.3)', 1.7 + 2.4 * f, d, 0, radius);
+      ring(c, tint, 0.62 + f * 0.72, d, 0, radius);
+      const size = 3.5 + 4.9 * f, bias = (noise(seed) < 0.5 ? -1 : 1) * size * 0.88;
+      glow(c, plasma ? amber : blue, d, 0, 1.43 * size, 0.74);
+      blastCone(c, d, -size * 1.86, size * 1.06, bias, 'rgba(255,113,25,.52)');
+      blastCone(c, d, -size * 1.48, size * 0.68, -bias * 0.93, 'rgba(255,195,63,.88)');
+      oval(c, tint, d, 0, 1.1 + 1.23 * f, 1.64 + 1.88 * f);
+      oval(c, ice, d, 0, 1.02 + f * 0.63, 1.35 + 0.84 * f);
+      sparkSpray(c, d, PI, seed, age, heavyLoad ? 5 : 8, 2.03, plasma ? 20 : 23, gold, 0.61 + f * 0.63, !heavyLoad);
+    }
+    function paintBolt(c, b, d, age, time, heavyLoad) {
       const rail = b.kind === 'rail', plasma = b.kind === 'plasma', auto = b.kind === 'auto';
-      const color = auto || plasma ? gold : cyan;
-      const w = rail ? 2.8 : plasma ? 2.24 : auto ? 1.1 : 1.42;
-      at(c, 0, 0, 0, () => {
-        c.globalCompositeOperation = 'lighter';
-        line(c, auto || plasma ? 'rgba(255,140,28,.28)' : 'rgba(17,144,255,.36)', w * 2.65, b.x0, b.y0, b.x, b.y);
-        line(c, color, w, b.x0, b.y0, b.x, b.y);
-        line(c, plasma ? cyan : ice, w * 0.49, b.x0, b.y0, b.x, b.y);
-        if (rail || plasma) {
-          glow(c, plasma ? gold : blue, b.x, b.y, plasma ? 6.8 : 8);
-          oval(c, cyan, b.x, b.y, plasma ? 2.28 : 1.6);
-          oval(c, ice, b.x, b.y, 1.12);
+      const f = 1 - age, seed = b.x + b.y;
+      c.globalCompositeOperation = 'lighter';
+      if (auto) {
+        blastCone(c, 0, 6 * f, 1.42, 0.35, gold);
+      } else {
+        muzzleFlash(c, age, rail ? 9.4 : plasma ? 7.6 : 3.55, plasma);
+      }
+      if (d > 0.01) {
+        if (rail) railShaft(c, d, age, seed, b.pierceLength, heavyLoad);
+        else if (plasma) plasmaShaft(c, d, age, time, heavyLoad);
+        else {
+          const head = min(d, d * (0.24 + age * 1.26));
+          line(c, auto ? 'rgba(255,112,18,.38)' : 'rgba(9,156,255,.38)', auto ? 2.5 : 3.7, 0, 0, d, 0);
+          line(c, auto ? gold : cyan, auto ? 0.93 : 1.38, 0, 0, d, 0);
+          line(c, ice, auto ? 1.16 : 1.74, max(0, head - min(28, d * 0.24)), 0, head, 0);
         }
-        if (rail) {
-          const a = atan2(b.y - b.y0, b.x - b.x0);
-          for (let i = 1; i <= 3; i++) {
-            const t = i * 0.25;
-            at(c, b.x0 + (b.x - b.x0) * t, b.y0 + (b.y - b.y0) * t, a, () => {
-              ring(c, cyan, 0.65, 0, 0, 3.75);
-            }, 0.45, 1, 0.69);
-          }
-        }
-      }, 1, 1, sqrt(f));
+      }
+      if (rail || plasma) {
+        moltenImpact(c, d, seed, age, plasma, heavyLoad);
+      } else {
+        const tint = auto ? gold : cyan;
+        oval(c, auto ? 'rgba(255,96,17,.5)' : 'rgba(14,145,255,.48)', d, 0, 2.46 + f, 1.8 + f);
+        oval(c, ice, d, 0, 0.88 + 0.56 * f);
+        sparkSpray(c, d, PI, seed, age, heavyLoad ? 2 : 4, 1.78, auto ? 10.8 : 8.7, tint, 0.68 + 0.39 * f);
+      }
+    }
+    function bolt(c, b, time, heavyLoad) {
+      if (!validPoint(b) || !finite(b.x0) || !finite(b.y0) || !finite(b.x + b.y)) return 0;
+      const f = remaining(b), age = 1 - f;
+      if (!f) return 0;
+      const dx = b.x - b.x0, dy = b.y - b.y0, a = atan2(dy, dx), d = hypot(dx, dy);
+      if (!finite(d)) return 0;
+      at(c, b.x0, b.y0, a, paintBolt, 1, 1, sqrt(f), b, d, age, time, heavyLoad);
+      return f;
+    }
+    function boltLights(submitLight, b, f) {
+      const rail = b.kind === 'rail';
+      // Keep both ends just above ChaosGL2's 0.01 cutoff until the bolt expires.
+      emitLight(submitLight, b.x0, b.y0, (rail ? 28 : 22) + 23 * f, cold, 0.011 + (rail ? 1.65 : 1.31) * f * f);
+      emitLight(submitLight, b.x, b.y, (rail ? 32 : 26) + 26 * f, rail ? cold : sun, 0.011 + (rail ? 1.7 : 1.55) * f);
     }
     function bakeRocket(kind) {
       const k = kind === 'smart' ? 'smart' : kind === 'micro' ? 'micro' : 'mlrs';
@@ -990,11 +1263,17 @@
         line(c, ink, 0.44, -3, 0, 0.61, 0);
       }));
     }
+    function paintRocket(c, r, time, smart, heavyLoad) {
+      jet(c, -3.92, 0, 8.8 + 1.83 * sin(time * 57 + r.x), 1.42, !smart);
+      stamp(c, bakeRocket(r.kind));
+      if (!heavyLoad) glow(c, smart ? cyan : amber, -4.27, 0, 2.95);
+    }
     function rocket(c, r, time, heavyLoad) {
       const micro = r.kind === 'micro', smart = r.kind === 'smart';
       const scale = micro ? 0.65 : smart ? 0.88 : 1.05, a = r.ang || 0, z = r.z || 0;
       const y = r.y - z, x = r.x;
-      at(c, x, r.y, a, () => oval(c, 'rgba(0,6,16,.37)', 0, 0, 5, 1.52), scale);
+      if (!finite(x) || !finite(y) || !finite(a)) return;
+      at(c, x, r.y, a, oval, scale, scale, 1, 'rgba(0,6,16,.37)', 0, 0, 5, 1.52);
       const tLen = r.trailLen | 0, tCap = r.trailCap || 16;
       const maxSeg = heavyLoad ? 7 : 14;
       const count = tLen > 0 ? min(maxSeg, tLen) : 5;
@@ -1011,6 +1290,7 @@
           const idx = (r.trailHead - back + tCap * 4) % tCap;
           X = r.trailX[idx];
           Y = r.trailY[idx] - r.trailZ[idx];
+          if (!finite(X) || !finite(Y)) continue;
         } else {
           const d = scale * (4 + 29 * t);
           X = x - d * cos(a);
@@ -1022,49 +1302,47 @@
         px = X; py = Y;
       }
       c.globalAlpha = prevAlpha;
-      at(c, x, y, a, () => {
-        jet(c, -3.92, 0, 8.8 + 1.83 * sin(time * 57 + x), 1.42, !smart);
-        stamp(c, bakeRocket(r.kind));
-        if (!heavyLoad) glow(c, smart ? cyan : amber, -4.27, 0, 2.95);
-      }, scale);
+      at(c, x, y, a, paintRocket, scale, scale, 1, r, time, smart, heavyLoad);
     }
-    function wave(c, r, time) {
-      const f = remaining(r), radius = r.r;
-      if (!f || !(radius > 0)) return;
-      const emp = r.kind === 'emp', drop = r.kind === 'drop';
-      at(c, r.x, r.y, 0, () => {
-        c.globalCompositeOperation = 'lighter';
-        ring(c, drop ? 'rgba(253,181,84,.28)' : emp ? 'rgba(44,203,255,.3)' : 'rgba(149,70,255,.38)',
-          3 + 4 * f, 0, 0, radius);
-        ring(c, drop ? gold : cyan, 1.1 + f, 0, 0, radius);
-        brackets(c, emp ? cyan : ice, 0.92, radius * 0.83, emp ? 6 : 9, time * (emp ? -2 : 1), 0.64);
-        if (!drop && !emp) glow(c, violet, 0, 0, radius * 0.72, f);
-        if (drop) for (let i = 0; i < 12; i++) {
-          const a = i * TAU / 12, d = radius * (1.06 + 0.19 * noise(i));
-          line(c, ice, 1, cos(a) * radius, sin(a) * radius, cos(a) * d, sin(a) * d);
-        }
-      }, 1, drop ? 0.84 : 1, sqrt(f));
+    function paintWave(c, radius, f, time, emp, drop) {
+      c.globalCompositeOperation = 'lighter';
+      ring(c, drop ? 'rgba(253,181,84,.28)' : emp ? 'rgba(44,203,255,.3)' : 'rgba(149,70,255,.38)',
+        3 + 4 * f, 0, 0, radius);
+      ring(c, drop ? gold : cyan, 1.1 + f, 0, 0, radius);
+      brackets(c, emp ? cyan : ice, 0.92, radius * 0.83, emp ? 6 : 9, time * (emp ? -2 : 1), 0.64);
+      if (!drop && !emp) glow(c, violet, 0, 0, radius * 0.72, f);
+      if (drop) for (let i = 0; i < 12; i++) {
+        const a = i * TAU / 12, d = radius * (1.06 + 0.19 * noise(i));
+        line(c, ice, 1, cos(a) * radius, sin(a) * radius, cos(a) * d, sin(a) * d);
+      }
     }
     function drawApexFx(c, fxState, time = 0, isAAA, submitLight, heavyLoad) {
-      let best = 0, hit, burst = 0, impact;
+      if (!finite(time)) time = 0;
+      let best = 0, second = 0, hit, nextHit, burst = 0, impact;
       if (fxState.rings) for (let i = 0; i < fxState.rings.length; i++) {
-        const r = fxState.rings[i];
-        wave(c, r, time);
-        const f = remaining(r);
-        if (r.r > 0 && f > burst) { burst = f; impact = r; }
+        const r = fxState.rings[i], f = remaining(r), drop = r.kind === 'drop';
+        if (!f || !finite(r.r) || r.r <= 0 || !validPoint(r)) continue;
+        at(c, r.x, r.y, 0, paintWave, 1, drop ? 0.84 : 1, sqrt(f), r.r, f, time, r.kind === 'emp', drop);
+        // The spire already lights its first node along with the other hops.
+        if (r.kind !== 'plasma' && f > burst) { burst = f; impact = r; }
       }
       if (fxState.rockets) for (let i = 0; i < fxState.rockets.length; i++) {
         rocket(c, fxState.rockets[i], time, heavyLoad);
       }
       if (fxState.bolts) for (let i = 0; i < fxState.bolts.length; i++) {
         const b = fxState.bolts[i];
-        bolt(c, b);
-        const f = remaining(b);
-        if ((b.kind === 'rail' || b.kind === 'plasma') && f > best) { best = f; hit = b; }
+        const f = bolt(c, b, time, heavyLoad);
+        // Keep the two freshest discharges in scalar slots (two light pairs total).
+        if (!isAAA || f <= second || (b.kind !== 'rail' && b.kind !== 'plasma')) continue;
+        if (f > best) {
+          second = best; nextHit = hit;
+          best = f; hit = b;
+        } else {
+          second = f; nextHit = b;
+        }
       }
-      if (isAAA && hit) {
-        emitLight(submitLight, hit.x, hit.y, 26, hit.kind === 'rail' ? cold : sun, best * 1.1);
-      }
+      if (hit) boltLights(submitLight, hit, best);
+      if (nextHit) boltLights(submitLight, nextHit, second);
       if (isAAA && impact) {
         emitLight(submitLight, impact.x, impact.y, min(68, impact.r + 14),
           impact.kind === 'drop' ? warm : impact.kind === 'emp' ? cold : arcLight, burst * 1.45);
@@ -1592,6 +1870,7 @@
         dropT: doDrop ? 1.6 : 0,
         dropImpacted: !doDrop,
         cd: 0.3,
+        coilCharge: 0,
         mslCd: 2.2,
         altSide: 0,
         recL: 0,
@@ -1654,6 +1933,7 @@
         ang: ang + PI / 2,
         bank: 0.45,
         railCd: 0.8 + i * 0.45,
+        railCharge: 0,
         mslCd: 2.0 + i * 1.1,
         railFl: 0
       });
@@ -1705,11 +1985,12 @@
   }
 
   // ==================== SIMULATION UPDATE ====================
-  function pushBolt(kind, x0, y0, x, y, life) {
+  function pushBolt(kind, x0, y0, x, y, life, pierceLength = 0) {
     const cap = _heavyLoad ? 40 : 68;
     if (_run.fx.bolts.length >= cap) _boltPool.push(_run.fx.bolts.shift());
     const b = _boltPool.length ? _boltPool.pop() : {};
     b.kind = kind; b.x0 = x0; b.y0 = y0; b.x = x; b.y = y; b.life = life; b.max = life;
+    b.pierceLength = pierceLength;
     _run.fx.bolts.push(b);
   }
 
@@ -1962,6 +2243,9 @@
       }
     }
 
+    // Read the resolved cooldown so the coils drop out on the firing frame.
+    m.coilCharge = m.lv >= 2 && tgt ? clamp(1 - m.cd / 0.24, 0, 1) : 0;
+
     // Shoulder Micro-Missile Salvo (4 / 6 / 8 missiles)
     m.mslCd -= dt;
     if (tgt && m.mslCd <= 0) {
@@ -2177,7 +2461,8 @@
           const beamLen = min(380, hypot(tgt.x - mx, tgt.y - my) + 65);
           const bx = mx + cos(ba) * beamLen;
           const by = my + sin(ba) * beamLen;
-          pushBolt('rail', mx, my, bx, by, 0.22);
+          // Keep the impact on the enemy and draw the piercing exit trail separately.
+          pushBolt('rail', mx, my, tgt.x, tgt.y, 0.22, beamLen);
 
           // Pierces up to 2 / 3 / 4 enemies along the rail beam!
           const maxHits = v.lv + 1;
@@ -2206,6 +2491,8 @@
           v.railCd = 0.25;
         }
       }
+
+      v.railCharge = clamp(1 - v.railCd / 0.38, 0, 1);
 
       // Underwing Smart-Missiles (zero-alloc top-4 target insertion, targets ground armor & enemy air!)
       if (v.mslCd <= 0) {
@@ -2460,7 +2747,7 @@
 
     // Arc-Plasma Spire (fort-mounted energy tower)
     if (_run.spire) {
-      visuals.drawPlasmaSpire(ctx, _run.spire, time, isAAA, submitLight);
+      visuals.drawPlasmaSpire(ctx, _run.spire, time, isAAA, submitLight, heavy);
     }
 
     // Mobile MLRS Battery

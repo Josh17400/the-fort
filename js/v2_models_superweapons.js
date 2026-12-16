@@ -322,28 +322,35 @@
   },96);
   const striker = droneSprite(false), arcDrone = droneSprite(true);
   function droneSprite(hot) {
-    const col = hot ? PINK : MINT;
-    return part(6,6,() => {
-      disc(0,0,3,rad(0,0,3,col+'ee',col+'66',col+'00'));
-      hexPath(g,0,0,1.74); finish(INK,col,.24);
+    const col=hot?PINK:MINT, tip=hot?GOLD:CYAN;
+    return part(7,7,() => {
+      bevel(mirror([-2.42,0,-1.64,1.05,-2.76,3.08,-.83,2.73,1.53,1.1,3.27,0]),
+        hot?'#5e2c46':'#143c45',.22,12);
       sides(() => {
-        bevel([-1.4,.34,-1.79,1.5,.06,1.09,1.4,.24],hot?BRASS:STEEL,.11);
-        wire([-1.6,1.35,-.17,1.02,1,.26],hot?GOLD:CYAN,.23);
+        bevel([-2.53,2.92,-.52,1.14,2.53,.28,-.83,2.52],hot?BRASS:STEEL,.12);
+        wire([-2.35,2.82,-.88,2.47,1.72,.74],tip,.25);
+        tube(-2.15,.82,2.26,.42,BLACK);
+        box(-2.19,.51,.39,.64,col);
       });
-      eye(.28,0,.72,hot?AMBER:GREEN);
-      box(-1.81,-.34,.42,.68,col);
-    },18);
+      bevel([-1.89,0,.13,-.84,3.15,0,.13,.84],BLACK,.12);
+      eye(.23,0,.68,col);
+      if(hot) conduit([-.97,0,1.6,0,2.48,0],GOLD,.32);
+    },20);
   }
-  const interceptor = part(10,10,() => {
-    bevel(mirror([-4.3,1.02,-2.7,1.66,-3.36,4.77,-1.83,4.65,2.42,1.19,4.9,0]),IRON,.21,18);
+  const interceptor = part(11,11,() => {
+    bevel(mirror([-3.36,0,-4.36,1.62,-2.43,2.08,-3.82,4.98,-1.63,4.44,2.31,1.37,5.23,0]),
+      '#354d69',.23,23);
     sides(() => {
-      tube(-4.07,1.02,4,.56,BLACK);
-      box(-4.18,.68,.41,.67,CYAN);
-      wire([-2.87,4.22,1.94,1],SILVER,.17);
+      bevel([-3.38,4.63,-1.12,1.11,3.03,.76,-1.72,4.18],STEEL,.14,8);
+      wire([-3.42,4.65,-1.76,4.18,1.88,1.36],ICE,.18);
+      poly([-2.67,3.64,-1.34,1.71,.44,1.71],IRON);
+      tube(-4.06,1.05,4.43,.59,BLACK);
+      box(-4.14,.64,.36,.82,CYAN);
+      bevel([-4.31,1.45,-3.28,2.77,-.38,1.19],IRON,.14);
     });
-    bevel([-3.6,0,1,-.9,4.3,0,1,.9],STEEL,.11);
-    eye(1.25,0,.57,BLUE);
-  },16);
+    bevel([-3.71,0,.68,-.94,4.88,0,.68,.94],SILVER,.14);
+    poly([-.64,0,.79,-.56,2.64,0,.79,.56],grad(1,-.56,1,.56,ICE,BLUE,INK),INK,.12);
+  },20);
   const sensor = part(7,7,() => {
     joint(0,0,3.14);
     panel(-2.6,-1.82,4.8,3.64,IRON,.61,.22,10);
@@ -403,14 +410,27 @@
     f.aim=world ? relative(p.turretRelAng,p.turretAng,f.hull) : num(p.turretAng);
     f.sec=world ? relative(p.secRelAng,p.secAng,f.hull) : num(p.secAng);
     f.kick=max(unit(p.recoil),unit(p.recoilR)); f.aux=unit(p.secRecoil,unit(p.recoilL));
+    f.kickL=finite(p.recoilL)?unit(p.recoilL):f.aux;
+    f.kickR=finite(p.recoilR)?unit(p.recoilR):f.kick;
     f.flash=unit(p.flash,unit(p.fl)*.47);
     f.hot=world && finite(p.omegaActiveT) && !finite(p.mk) ? (p.omegaActiveT>0?1:0) : (p.omegaActive?1:0);
+    // On a live campaign chassis omegaActive means equipped, not currently firing.
+    if(world && p.stats && finite(p.omegaActiveT) && (i===1 || i===2 || i===3 || i===5)) {
+      f.hot=p.omegaActiveT>0?(i===1?unit(p.bombBayK,1):1):0;
+    }
     f.charge=max(f.hot,unit(p.omegaCharge));
     f.shield=unit(p.shieldK,i===4 && p.enterImpacted && num(p.up?.mod)>0 ? .5+unit(p.shieldFlash)*.5 : 0);
     f.z=max(0,num(p.hoverZ,.45*num(p.z)));
     f.hp=unit(p.hpFrac,num(p.maxHp)>0 && finite(p.hp)?unit(p.hp/p.maxHp,1):1);
     f.enter=unit(p.enterK,1); f.len=max(0,num(p.beamLen)); f.drones=list(p.drones);
-    f.lock=max(f.hot,p.lockdown === true || p.lockedDown ? 1 : unit(p.lockdown));
+    f.bank=i===5?clamp(num(p.bank),-.5,.5):clamp(num(p.bank),-.85,.85);
+    f.bay=max(f.hot,unit(p.bombBayK));
+    f.lock=finite(p.lockK)?unit(p.lockK):max(f.hot,p.lockdown === true || p.lockedDown ? 1 : unit(p.lockdown));
+    f.trackL=finite(p.trackL)?p.trackL:f.walk;
+    f.trackR=finite(p.trackR)?p.trackR:f.walk;
+    f.vls=unit(p.vlsFlash); f.launch=unit(p.launchFlash);
+    f.flankKick=unit(p.secRecoil);
+    f.lockK=unit(p.lockK,unit(p.reticle?.lockK,.5));
     f.leap=!!p.leaping || f.z>2 || (i===4 && p.leap===true); f.leapK=unit(p.leapK);
     f.slash=max(0,num(p.slashT,num(p.bladeT))); f.blade=num(p.slashAng,f.hull+f.aim)-f.hull;
     f.fire=0; f.autoBeam=true; f.autoSlash=true; f.autoBomb=true; f.autoWeb=true;
@@ -708,256 +728,392 @@
     c.restore();
   }
 
-  // ── Valkyrie. Each impeller rotates inside its stationary armored duct.
-  const fan = part(17,17,() => {
-    radial(13,() => {
-      poly([1,-.24,5.39,-1.68,7.79,-1.32,7.98,.15,4.69,-.33,1.53,.54],
-        grad(3,-1.53,3,.38,BLACK,STEEL,IRON,BLACK),INK,.1);
-      wire([2,-.51,5.37,-1.56,7.61,-1.24],SILVER,.09);
+  // ── Valkyrie. Additional moving pieces use a separate paint seed sequence so
+  // inserting them never changes the grain on the walkers or the Hangar floor.
+  let detailKey=1000;
+  function detail(w,h,paint,density=14) {
+    return part(w,h,paint,density,512,++detailKey);
+  }
+  const rotorBlur=detail(16,16,() => {
+    disc(0,0,7.85,rad(0,0,7.85,INK,IRON,'#132433','#5d7484',INK));
+    radial(22,() => {
+      poly([1.14,0,4.73,-1.26,7.63,-1.57,7.77,-.04,5,.03,1.36,.29],
+        grad(4,-1.47,4,.27,'#b3e8ff04','#c2e3fe63','#01101e32'));
     });
-    joint(0,0,2.58); eye(0,0,1.48,CYAN);
+    for(let j=0;j<12;j++) ring(g,0,0,2.2+j*.46,j%3?'#bceaff2a':'#01142485',.14);
   });
-  const carrier = variants(m => {
-    const armor=[null,'#495865','#405369','#202f43'][m], trim=edge[m];
+  const fan=part(16,16,() => {
+    radial(4,() => {
+      ring(g,0,0,6.46,'#d1faff85',.22,.09,1.02);
+      ring(g,0,0,4.3,'#c3e5fd59',.37,.51,1.46);
+      wire([1.83,0,4.1,-.64,7.48,-.86],'#accddd59',.25);
+    });
+    disc(0,0,2.61,grad(0,-2.5,0,2.5,SILVER,IRON,BLACK),INK,.26);
+    radial(6,() => box(1.84,-.16,.51,.32,SILVER));
+    eye(0,0,1.46,CYAN);
+  },14);
+  const radarBar=detail(7,2,() => {
+    panel(-3.22,-.65,6.44,1.3,BLACK,.31,.14);
+    box(-2.87,-.48,5.74,.32,CYAN);
+    for(let i=-2;i<=2;i++) box(i-.17,.04,.34,.49,STEEL);
+    joint(0,0,.82,STEEL);
+  });
+  const carrier=variants(m => {
+    const apex=m===3, armor=[null,'#526578','#3e526b','#21334f'][m], trim=apex?BRASS:STEEL;
+    const tipX=apex?-26.8:-21.1, tipY=apex?33.9:30.5;
+    const outline=[-24.4,5,25.5,3.2,20,18.6,15.7,25.22,-6.7,31.12,tipX,tipY,
+      -21.23,21.39,-23.6,19.7,-20.9,14.7,-24.4,13.57];
     return {
-      wing:part(m===3?58:49,32,() => {
-        const tip=m===3 ? 15.56 : 11.83;
-        bevel([-23,-15.4,23,-15.4,17.72,-2.44,4.1,6.51,-9.55,tip-2.1,-21.7,tip,
-          -18.62,4.3,-23,2.54,-18.21,-7.92],armor,.46,165);
-        bevel([-18,-11.2,20,-11.2,14,-4.17,-15,6.15,-19,5.2,-14.4,-4.4],IRON,.24,58);
-        seam([16.8,-8.56,4.51,-.8,-7.45,1.23,-14.3,9.32]);
-        tube(-22.71,-6.35,16,2.19,armor);
-        tube(-22.83,-6.35,2.04,2.3,STEEL);
-        vent(-18.72,-8.06,6.12,3.21,9);
-        bevel([-19.91,tip-1,-12.37,tip-2.03,-6.27,tip-7,-16,tip-7.5],m===3?BLACK:STEEL,.21,20);
-        wire([-19.49,tip-.63,-9.75,tip-2.6,-4.21,tip-5.94],trim,.47);
-        if(m===3) {
-          bevel([-28.47,15.61,-23,-7.45,-19.4,-12.5,-14.56,-7.42,-14.2,9.53],BLACK,.34,49);
-          bevel([-27.12,14.37,-23.36,-3.55,-19.2,-6.94,-21.61,10.26],armor,.22,24);
-          wire([-28.16,15.04,-17.76,10.95,-11.05,10.29],BRASS,.54);
-          conduit([-26.23,12.54,-23.45,2.23,-23.15,-3],BLUE,.62);
-          conduit([-19.9,13.68,-10.01,11.71,1.83,4.3,9,-7],BLUE,.51);
-          bevel([-22.79,-11.15,8,-11.15,4.57,-8.56,-14,-7.3],BRASS,.25,27);
-        } else hazard(-8.9,-9.9,8.57,1.04);
-        eye(-20,tip-1.25,.71,RED);
+      wing:part(57,36,() => {
+        g.translate(0,-18);
+        bevel(outline,armor,.44,197);
+        bevel([-21.84,10.42,22.7,5.6,18.31,19.9,13.79,24.67,-7.24,30.11,
+          -18.76,28.94,-21.51,20.11,-17.73,16.07],IRON,.29,81);
+        // Faceted chine running uninterrupted from the bow to the outboard tip.
+        bevel([24.2,5.2,19.8,18.54,15.63,25.03,-6.7,30.84,tipX+.6,tipY-.37,
+          -13.29,28.4,13.71,23.43,17.82,17.96,20.73,8.82],armor,.22,38);
+        wire([22.82,8.41,19.44,18.19,15.43,24.63,-6.78,30.35,tipX+1.25,tipY-.76],trim,.51);
+        wire([19.13,18.65,15.22,24.26,9.43,25.81],apex?CYAN:CHALK,.33);
+        rivets(-5.41,29.48,6.13,26.49,9);
+        bevel([-23.91,8.1,-8,7.21,-14.9,12.57,-20.2,14.01,-23.88,13.04],armor,.31,30);
+        vent(-21.8,9.69,4.08,2.86,6);
+        tube(-24.21,11.44,1.72,1.99,BLACK);
+        box(-24.21,10.18,.27,2.52,BLUE);
+        bevel([-5.73,9.18,.4,8.34,4.65,10.22,1.03,20.62,-2.25,22.79,-4.37,14.69],armor,.23,21);
+        seam([-2.11,22.88,2.26,24.79,5.42,24.02]);
+        if(m===1) {
+          bevel([6.83,11.71,19.76,8.1,16.71,17.62,12.12,22.76,6.68,23.39],armor,.28,55);
+          vent(9.91,13.12,5.43,5.63,7);
+          seam([8.72,20.12,13.11,20.12,15.47,18.69]);
+          vent(-18.91,17.11,4.58,6.31,6);
+        }
+        if(apex) {
+          bevel([tipX+.37,tipY-.71,-22.62,18.53,-19.39,14.51,-17.94,29.5],BLACK,.27,24);
+          conduit([-25.24,32.22,-22.27,25.81,-21.12,20.72],BLUE,.65);
+          conduit([-22.64,32.7,-6.76,29.84,11.64,25.15],BLUE,.49);
+          wire([-18.77,30.89,-8.34,29.48],GOLD,.23);
+        }
+        eye(tipX+1.86,tipY-1.16,.53,apex?CYAN:CHALK);
+      }),
+      reflection:detail(57,36,() => {
+        g.translate(0,-18);
+        poly(outline,grad(-7,6,-4,32,'#a7dfff00','#afe1ff80','#d2f7ffdd'));
+        wire([24,7,19.62,18.28,15.4,24.9,-6.7,30.85,tipX+.73,tipY-.42],WHITE,.68);
       }),
       duct:part(22,22,() => {
-        disc(0,0,10.64,grad(-3,-10,3,10,SILVER,armor,BLACK),INK,.46);
-        disc(0,0,9.29,INK,trim,.34);
-        ring(g,0,0,8.33,BLUE,.37);
-        radial(8,i => {
-          bevel([8.93,-2.81,10,-3,10.62,-1.44,10.49,2.57,9.18,2.83],armor,.14,9);
-          rivets(9.76,-1.76,9.76,1.98,3,.12);
-          ring(g,0,0,8.85,i%2?CYAN:trim,.39,-.15,.15);
+        disc(0,0,10.54,grad(-4,-10,4,10,SILVER,armor,BLACK),INK,.45);
+        disc(0,0,9.08,rad(0,0,9.08,BLACK,INK,STEEL,INK),trim,.24);
+        radial(24,i => {
+          poly([7.22,-.33,8.81,-1.04,8.92,-.11,7.71,.48],grad(8,-.9,8,.36,STEEL,BLACK),INK,.08);
+          if(i%3===0) {
+            bevel([9.03,-2.94,9.87,-3.23,10.56,-1.35,10.4,2.3,9.13,2.85],armor,.17,8);
+            rivets(9.8,-1.56,9.8,1.69,3,.14);
+            ring(g,0,0,9.22,i%2?trim:CYAN,.35,-.16,.16);
+          }
         });
-      }),
-      deck:part(59,25,() => {
-        bevel(mirror([-28.5,7.66,-24.39,11.09,5.82,11.24,21,7.47,28.62,2.02]),BLACK,.48,85);
+        ring(g,0,0,7.89,apex?ICE:BLUE,apex?.47:.27);
+      },15),
+      deck:part(60,25,() => {
+        bevel(mirror([-28.47,7.29,-24.88,10.22,-6.2,11.51,11.03,10,24.73,6.05,29.25,1.56]),BLACK,.44,123);
         sides(() => {
-          bevel([-26,6.8,21.83,5.38,12.18,9.25,-18.2,11.61,-26.58,9.81],armor,.37,87);
-          vent(-23,8.19,9.15,1.5,12);
-          rivets(-11,9.8,10,8.54,11);
-          for(let i=0;i<6;i++) box(-12.51+i*4.54,8.61-i*.19,1.98,.34,m===3?BLUE:CHALK);
+          bevel([-26.6,6.3,24.37,4.7,17.1,8.11,1.21,10.53,-20.15,10.74,-26.47,9],armor,.28,77);
+          vent(-23.84,8.31,8.91,1.35,11);
+          rivets(-13,9.76,10,8.65,11);
+          wire([2,9.56,13.51,8.28,21.35,6.2],apex?BLUE:trim,.42);
         });
-        bevel([-27,-7.27,-15.2,-9.08,12.93,-8.68,26.94,-3.47,28.81,1.49,19.07,6.01,-22.84,8.84,-27.81,7.09],
-          armor,.38,380);
-        // Angled landing strip, blast deflectors, arresting cables and launch marks.
-        local(g,0,0,-.079);
-        poly([-26,-4.5,23,-4.5,26.4,3.94,-26,3.94],'#0b131e96');
-        for(let i=0;i<9;i++) seam([-23+i*5.63,-4.2,-23+i*5.63,3.77],.095);
-        for(let i=0;i<12;i++) box(-25+i*4.27,-.18,2.53,.31,CHALK);
-        for(let i=0;i<4;i++) wire([-23+i*1.71,-4,-22.3+i*1.71,0,-23+i*1.71,3.8],STEEL,.25);
-        sides(s => {
-          const y=s>0?3.72:4.43;
-          wire([-25,y,23,y],m===3?BRASS:SILVER,.32);
-          for(let i=0;i<13;i++) box(-24+i*3.73,y-.74,.51,.43,m===1?GOLD:CYAN);
-          if(m===3) conduit([-14,2.07,19.53,2.07,23,.97],BLUE,.42);
-          wire([14,1.36,16.22,.19],CHALK,.51);
-          wire([17,1.36,19.22,.19],CHALK,.51);
+        bevel([-27.62,-6.5,-20.61,-8.63,8.33,-8.97,24.46,-5.54,29.16,-.38,
+          24.57,4.36,12.41,6.13,-22.85,9.46,-27.87,6.73],armor,.37,293);
+        local(g,0,.54,-.078);
+        poly([-26.84,-4.58,21.2,-4.58,27.9,1.14,24.76,4.58,-26.84,4.58],
+          grad(-17,-4,12,4,'#1f2c3b','#394656','#16212e'),INK,.22);
+        for(let j=0;j<10;j++) seam([-24+j*5.14,-4.4,-24+j*5.14,4.4],.11);
+        for(let j=0;j<13;j++) box(-24.39+j*3.89,-.15,2.18,.3,CHALK);
+        for(let j=0;j<3;j++) wire([-25+j*1.72,-2,-23.89+j*1.72,0,-25+j*1.72,2],CHALK,.36);
+        sides(() => {
+          for(let j=0;j<4;j++) wire([-19.2+j*1.28,.22,-19.62+j*1.28,3.7],STEEL,.17);
+          wire([-25.1,4.27,21.74,4.27],apex?GOLD:CHALK,.27);
+          wire([-11.87,2.94,19.35,2.94,22.46,1.42],INK,.63);
+          wire([-11.87,2.94,19.35,2.94,22.46,1.42],STEEL,.19);
+          for(let j=0;j<12;j++) box(-11.6+j*2.88,3.49,.88,.33,'#517c91');
+          for(let j=0;j<3;j++) wire([13+j*2.44,1.66,14.83+j*2.44,.33],CHALK,.41);
+          bevel([-13.24,1.36,-11.83,1.11,-11.44,3.94,-12.77,3.94],STEEL,.15);
+          for(let j=0;j<3;j++) box(-12.68+j*.09,1.63+j*.68,.76,.34,BLACK);
         });
+        if(m>=2) {
+          panel(-8.5,-2.36,14.9,4.72,INK,.5,.21);
+          for(let j=0;j<6;j++) {
+            local(g,-6.96+2.35*j,0,PI/2);
+            tube(-1.75,0,3.5,.71,'#a94d31');
+            tube(-.98,0,.58,.77,BRASS);
+            tube(.81,0,.57,.75,AMBER);
+            g.restore();
+          }
+          sides(() => wire([-7.88,2.24,5.7,2.24],STEEL,.19));
+        }
         g.restore();
-        // Offset control island.
-        panel(-11.72,-8.98,14.3,4.41,BLACK,.84,.22,38);
-        panel(-9.84,-8.47,8.93,3.69,STEEL,.64,.24,14);
-        panel(-8.1,-8.05,6.9,2.71,armor,.39,.16);
-        for(let i=0;i<5;i++) box(-7.7+i*1.21,-7.93,.87,.47,CYAN);
-        joint(-7.21,-6.68,1.35); eye(-2.13,-6.66,.82,GOLD);
-        hazard(-24.52,6.48,6.12,1.05);
-        if(m===3) sides(() => conduit([-23,7.66,-1,6.68,13,5.86,21,3.45],BLUE,.34));
+        // Staggered armor belts, recessed wraparound glazing and mast foundation.
+        bevel([-15.44,-8.01,-12.1,-10.18,-2.18,-9.33,2.19,-6.69,-1.87,-4.76,-13.81,-4.42],BLACK,.26,35);
+        panel(-13.61,-9.18,11.64,4.38,armor,.92,.26,22);
+        bevel([-10.63,-8.91,-4.49,-8.91,-1.55,-7.14,-3.63,-5.09,-10.63,-5.09],STEEL,.16);
+        poly([-8.3,-8.71,-4.38,-8.71,-1.85,-7.13,-3.86,-5.27,-8.3,-5.27],grad(-5,-8.7,-5,-5.2,BLUE,INK,'#184260',INK),BLACK,.17);
+        for(let i=0;i<4;i++) box(-7.41+i*1.05,-8.78,.18,3.51,BLACK);
+        panel(-11.29,-8.27,7.38,2.53,armor,.64,.17);
+        joint(-10.37,-7.02,1.38,trim);
+        eye(-2.88,-7.1,.54,GOLD);
+        if(apex) wire([7.15,6.18,19.39,4.25,25.41,1.09],CYAN,.31);
+        hazard(-25.67,-6.71,7,.83);
       }),
-      bay:part(15,4,() => {
-        panel(-7.27,-1.75,14.54,3.5,armor,.68,.26,30);
-        vent(-5.78,-1.18,11.56,1.36,15);
-        hazard(-5.48,.46,10.95,.71,10);
-      }),
+      bay:part(15,2.6,() => {
+        panel(-7.26,-1.12,14.52,2.23,armor,.24,.15,23);
+        for(let j=0;j<5;j++) seam([-5.92+j*2.77,.94,-5.32+j*2.77,-.59]);
+        wire([-6.91,-.92,6.91,-.92],INK,.24);
+        hazard(-6.76,.34,3.12,.49,4);
+        rivets(-2.84,.63,6.42,.63,6,.11);
+        if(apex) box(4.29,-.72,2.26,.36,BLUE);
+      },18),
       broadside:part(13,5,() => {
-        g.translate(-6.15,0); barrel(12,1.29,IRON);
+        g.translate(-6.15,0); barrel(12,1.15,IRON);
         panel(-.15,-2.2,5.14,4.4,armor,.86,.29,15);
         joint(1.55,0,1.32,trim);
-      })
+      },16)
     };
   });
-  // A single union avoids multiplying shadow opacity where the deck covers
-  // the nacelles. The rotating blades stay inside these fixed silhouettes.
+  // The duct centres are shared by the union silhouette and the live rotors.
+  const liftPods=[null,[-3,19.22,1.13],[-12.46,20.45,.93,10.62,17.08,.85]];
   const carrierShade=variants(m => part(60,70,() => {
-    const p=carrier[m];
+    const p=carrier[m], pods=liftPods[min(m,2)];
     for(let s=-1;s<=1;s+=2) {
-      blit(g,p.wing,0,18*s,0,1,s);
-      if(m===1) blit(g,p.duct,-4,20*s,0,1.16);
-      else {
-        blit(g,p.duct,-12.9,21.1*s,0,.93);
-        blit(g,p.duct,10.5,17.93*s,0,.93);
-      }
+      blit(g,p.wing,0,s*18,0,1,s);
+      for(let i=0;i<pods.length;i+=3) blit(g,p.duct,pods[i],s*pods[i+1],0,pods[i+2]);
     }
     blit(g,p.deck);
   },5));
   function drawCarrier(f) {
-    const { c,m,t,shadow,hot }=f, p=carrier[m], over=max(f.fire,hot);
-    if(shadow) { put(f,carrierShade[m]); return; }
+    const {c,m,t,shadow,hot,bay}=f, p=carrier[m], over=max(f.fire,hot);
+    const bk=clamp(f.bank,-.85,.85), ab=abs(bk), pods=liftPods[min(m,2)];
+    local(c,0,bk*2.2,0,1,1-ab*.24);
+    if(shadow) { put(f,carrierShade[m]); c.restore(); return; }
     for(let s=-1;s<=1;s+=2) {
+      const kick=s<0?f.kickL:f.kickR;
       put(f,p.wing,0,s*18,0,1,s);
-      exhaustIfLit(f,-22.8,s*11.65,PI,6+over*9+pulse(t*31),4.2,.58+over*.4);
-      const count=m===1?1:2;
-      for(let i=0;i<count;i++) {
-        const x=m===1?-4:i?10.5:-12.9, y=s*(m===1?20:i?17.93:21.1), k=m===1?1.16:.93;
-        put(f,p.duct,x,y,0,k);
-        put(f,fan,x,y,s*(i?-1:1)*t*(4+over*7),k);
-        led(f,x,y,m===3?8.64:5.5,BLUE,m===3?1.22:.66);
-        if(m===3) {
-          add(c,.59+.32*over);
-          ring(c,x,y,2.73,CYAN,.48);
-          ring(c,x,y,6.86,BLUE,.63,-t*4,-t*4+4.82);
+      if(s*bk<0) blit(c,p.reflection,0,s*18,0,1,s,.38*ab);
+      else if(ab) blit(c,p.wing,0,s*18,0,1,s,.31*ab,true);
+      exhaust(c,-24.1,s*11.44,PI,6+over*7+pulse(t*31),3.54,.5+over*.36);
+      for(let i=0;i<pods.length;i+=3) {
+        const x=pods[i], y=s*pods[i+1], k=pods[i+2], spin=s*(i?-1:1)*t;
+        local(c,x,y,0,k);
+        put(f,p.duct);
+        put(f,rotorBlur,0,0,-spin*2.71);
+        put(f,fan,0,0,spin*8.72);
+        const q=frac(t*1.24+i*.17), power=.5+.19*over+.14*pulse(28*t+s+i);
+        led(f,0,0,m===3?8:4.61,BLUE,power);
+        if(m>=2) {
+          add(c,(1-q)*power);
+          ring(c,-q*.81,q*s*.84,7.92+q*3.47,BLUE,.74);
+          ring(c,-q*.81,q*s*.84,8.06+q*3.47,ICE,.27,spin*3,spin*3+3.73);
           c.restore();
+          if(m===3) {
+            add(c,power);
+            ring(c,0,0,6.77,CYAN,.51,spin*4,spin*4+4.63);
+            ring(c,0,0,2.61,ICE,.33);
+            c.restore();
+            flare(c,0,0,3.76,CYAN,power);
+          }
         }
-        const q=frac(t*1.19+i*.5);
-        add(c,(.41+.22*over)*(1-q));
-        ring(c,x,y,(8.4+q*4.6)*k,CYAN,.44);
-        ring(c,x,y,7.46*k,ICE,.25,s*t*4,s*t*4+2.4);
         c.restore();
       }
-      const navY=s*(m===3?32.3:28.58);
-      led(f,-20,navY,4,s>0?GREEN:RED,.55+.92*beat(t*1.49,.26));
-      const a=s*.89+f.sec;
-      local(c,18.91,8.42*s,a);
-      put(f,p.broadside,3-f.aux,0,0,.62);
-      if(f.aux) muzzle(c,7-f.aux,0,0,4.5,f.aux,t,AMBER);
+      led(f,m===3?-24.94:-19.24,s*(m===3?32.74:29.34),3.8,s>0?GREEN:RED,.53+.9*beat(t*1.49,.26));
+      local(c,19.53,7.7*s,s*.86+clamp(wrap(f.sec),-.4,.4));
+      put(f,p.broadside,3.07-.85*kick,0,0,.63);
+      if(kick) muzzle(c,6.76-.85*kick,0,0,4.44,kick,t,AMBER);
       c.restore();
       if(m>=2) {
-        local(c,-1.72,12.77*s,s*PI/2+f.sec*.39);
-        put(f,p.broadside,5-f.kick*1.4,0,0,1.21,1.16);
-        if(f.kick) muzzle(c,12.37-f.kick*1.4,0,0,7,f.kick,t,GOLD);
+        local(c,-1.6,12.11*s,s*PI/2+clamp(wrap(f.sec)*.27,-.19,.19));
+        put(f,p.broadside,5.16-1.58*kick,0,0,1.18,1.09);
+        if(kick) muzzle(c,12.07-1.58*kick,0,0,6.61,kick,t,GOLD);
         c.restore();
       }
     }
     put(f,p.deck,0,0,0,1,1,true);
+    local(c,0,.54,-.078);
+    for(let s=-1;s<=1;s+=2) {
+      // A travelling pulse lights successive inset fixtures along each rail.
+      for(let j=0;j<12;j++) {
+        const k=beat(t*.92-j/12+.08*s,.28);
+        if(k>0) glow(c,-11.16+2.88*j,s*3.66,1.72,CYAN,k,1.03);
+      }
+      if(m>=2) {
+        const slide=m===3?bay*2.28:0;
+        put(f,p.bay,-1.05,s*(1.13+slide),0,1,s);
+      }
+    }
+    if(m===3 && bay>0) {
+      glow(c,-1,0,10.4,HOT,bay*.86,3.4*bay);
+      for(let j=0;j<6;j++) flare(c,-6.96+j*2.35,0,1.58*bay,GOLD,bay*(.56+.4*pulse(t*9-j)));
+    }
+    c.restore();
     if(m>=2) {
-      put(f,sensor,9.8,-5.73,f.aim,.92);
-      for(let i=0;i<3;i++) put(f,interceptor,-15+i*5.39,5.86-i*.41,-.35,.42);
+      put(f,sensor,8.64,-6.89,f.aim,.78);
+      const launched=f.preview?3*f.fire:f.drones.length;
+      for(let j=0;j<3;j++) blit(c,interceptor,-22.08+j*5.5,7.15-j*.45,-.32,.44,.44,unit(3-j-launched));
     }
-    if(m===3) {
-      for(let s=-1;s<=1;s+=2) {
-        put(f,p.bay,-2,s*(1.53+hot*3.4),-.079,1,s);
-        glow(c,2,s*2,12,BLUE,.57,1.38,-.079);
-      }
-      if(hot) {
-        glow(c,-2,0,10,HOT,.94,4.7);
-        for(let j=-2;j<=2;j++) flare(c,j*2.85-2,.41*sin(13*t+j),1.95,GOLD,.94);
-      }
-    }
-    led(f,-2.13,-6.66,3.26,GOLD,beat(t*1.43,.41));
-    lamp(f,27,0,0); led(f,26.91,0,3,BLUE);
+    put(f,radarBar,-10.37,-7.02,t*1.83);
+    led(f,-2.88,-7.1,2.88,GOLD,beat(t*1.43,.41));
+    lamp(f,27,0,0); led(f,27,0,3,BLUE);
+    c.restore();
   }
   function exhaustIfLit(f,x,y,a,len,w,k,fire=false) {
     if(!f.shadow) exhaust(f.c,x,y,a,len,w,k,fire);
   }
 
-  // ── Ratte. The outer tread pair and four ground shoes deploy independently.
-  const track = part(49,8,() => {
-    panel(-24.2,-3.8,48.4,7.6,INK,1.94,.36,90);
-    for(let i=0;i<20;i++) {
-      const x=-23.7+i*2.39;
-      panel(x,-3.33,2.18,6.66,IRON,.42,.17,7);
-      sides(() => box(x+.4,1.73,1.2,1.06,BLACK));
+  // ── Ratte. A smooth race under a single moving tread pattern. The shoes
+  // turn under the two end caps instead of popping across the ends of a run.
+  const track=part(50,8,() => {
+    panel(-24.55,-3.82,49.1,7.64,BLACK,1.64,.29,26);
+    panel(-23.78,-3.29,47.56,6.58,INK,1.21,.13);
+    sides(() => {
+      bevel([-22.45,3.06,21.8,3.06,23.08,3.72,-22.87,3.72],IRON,.13);
+      wire([-19.2,3.23,18.9,3.23],STEEL,.12);
+    });
+    for(let s=-1;s<=1;s+=2) {
+      disc(s*21.49,0,2.96,INK,STEEL,.23);
+      joint(s*21.49,0,2.52);
     }
   });
-  const cleat = part(2.6,7,() => {
-    bevel([-.93,-3.22,.49,-3.22,1.09,0,.49,3.22,-.93,3.22,-.35,0],STEEL,.13,11);
-    rivets(-.21,-2.28,-.21,2.28,2,.23);
+  const sprocket=detail(6,6,() => {
+    radial(10,() => panel(1.62,-.41,1.07,.82,STEEL,.13,.09));
+    joint(0,0,1.76,IRON);
+    radial(6,() => disc(1.18,0,.16,BRASS));
   });
-  const shoe = part(8,6,() => {
-    panel(-3.77,-2.83,7.54,5.66,IRON,.83,.28,31);
-    hazard(-3.02,1.08,6.04,1.13);
-    joint(0,-.5,1.61,BRASS);
-    sides(() => eye(2.84,1.44,.39,RED));
+  const cleat=part(3.4,6.4,() => {
+    bevel([-1.48,-2.95,.72,-2.95,1.56,0,.72,2.95,-1.48,2.95,-.67,0],IRON,.15,8);
+    wire([-.71,-2.84,.04,0,-.71,2.84],STEEL,.58);
+    wire([-.88,-2.76,-.16,0,-.88,2.76],SILVER,.14);
+    rivets(.25,-2.25,.25,2.25,2,.22);
+  },17);
+  const shoe=part(9,8,() => {
+    for(let j=-1;j<=1;j++) {
+      const x=j*2.77;
+      bevel([x-1.08,1.24,x+1.08,1.24,x,3.76],STEEL,.17,7);
+    }
+    panel(-4.1,-3.17,8.2,5.77,IRON,.92,.25,31);
+    hazard(-3.42,1.12,6.84,1.05);
+    joint(0,-.65,1.96,BRASS);
+    rivets(-3.18,-2.05,-3.18,.38,3,.19);
+    eye(2.84,-.55,.51,RED);
   });
-  const landship = variants(m => {
-    const armor=skin[m], trim=edge[m];
+  const outrigger=detail(6,4,() => {
+    sides(() => {
+      tube(-2.86,.91,5.45,.83,IRON);
+      tube(1.7,.91,.91,.88,BRASS);
+    });
+    panel(-2.93,-1.87,3.1,3.74,BLACK,.39,.18);
+    joint(-1.44,0,1.26);
+  });
+  const landship=variants(m => {
+    const armor=skin[m], trim=edge[m], apex=m===3;
     return {
-      deck:part(50,29,() => {
-        bevel(mirror([-24.6,8.81,-20.8,13.84,17.91,13.84,24.49,9.13]),BLACK,.41,110);
+      deck:part(50,28,() => {
+        bevel(mirror([-24.56,8.12,-20.78,12.92,17.96,12.92,24.53,8.64]),BLACK,.46,131);
         bevel(mirror([-23,7.51,-18.16,11.32,17,11.54,23.12,8.4]),armor,.4,230);
         sides(() => {
+          // Sloped glacis, raised ERA cassettes and their recessed fasteners.
+          bevel([12.14,.2,24.31,.2,22.71,8.36,18.51,11.42,10.26,9.15],armor,.31,65);
+          bevel([16.72,.19,23.38,.19,21.94,7.57,18.56,9.11],trim,.22,42);
+          seam([18.07,.83,19.43,6.37,21.8,6.37]);
           for(let i=0;i<6;i++) {
-            const x=-20.68+i*6.78;
-            panel(x,9.07,6.49,4.47,armor,.59,.29,18);
-            rivets(x+.61,12.93,x+5.89,12.93,4);
-            seam([x+.76,11.77,x+2.97,10.24,x+5.65,10.24]);
-            if(m===3) box(x+1,11.95,3.81,.43,RED);
+            const x=-20.74+i*6.83;
+            panel(x,8.66,6.57,4.1,IRON,.52,.24,15);
+            bevel([x+.46,9.12,x+5.49,9.12,x+6.12,11.8,x+1.17,11.8],armor,.17,17);
+            rivets(x+1.25,12.09,x+5.92,12.09,4,.15);
+            rivets(x+.94,9.52,x+4.99,9.52,2,.16);
+            if(apex) box(x+1.47,10.59,3.64,.42,RED);
           }
-          tube(-24.62,7.12,7.21,1.95,STEEL);
-          tube(-24.35,7.12,2.84,2.14,IRON);
-          disc(-21.98,7.14,1.37,INK,STEEL,.34);
-          vent(-18.56,4.21,6.9,4.16,10);
-          joint(17.24,6.27,2.06,trim);
-          rivets(13,8.18,18.8,8.18,5);
-          if(m>1) hazard(13.36,9.74,5.78,1.84);
-          eye(21.32,7.8,.62,GOLD);
+          tube(-24.64,6.62,7.43,1.88,STEEL);
+          tube(-24.53,6.62,2.29,2.12,IRON);
+          disc(-22.41,6.62,1.31,INK,STEEL,.29);
+          vent(-19.57,4.77,6.48,3.22,9);
+          joint(15.48,6.51,1.99,trim);
+          rivets(13.13,8.18,18.87,8.18,5);
+          hazard(13.98,9.74,4.89,1.41);
+          eye(21.32,7.8,.63,GOLD);
         });
-        panel(-21.05,-4.23,10.81,8.46,IRON,1.24,.23,22);
-        if(m>1) {
-          panel(-20.55,-3.68,8.1,7.36,BLACK,.55);
-          cells(-19.2,-2.26,4,3,2.21,m===3?RED:AMBER);
-        } else vent(-19.89,-3.01,7.24,6.02,10);
-        panel(-12.05,-6.77,5.33,13.54,armor,.92,.27,24);
-        for(let i=0;i<6;i++) box(-8.16,-5.26+i*1.83,.8,1.14,i%2?CYAN:BLUE);
-        joint(-9.98,0,1.98,STEEL);
-        if(m===3) sides(() => conduit([-20,4.11,-10,4.11,-7,7.8,13.87,7.8],RED,.46));
+        panel(-23.25,-4.42,11.03,8.84,IRON,1.06,.27,21);
+        if(m>=2) {
+          panel(-22.52,-3.86,9.65,7.72,BLACK,.51);
+          for(let j=0;j<4;j++) for(let k=-1;k<=1;k++) {
+            const x=-21.04+2.23*j, y=k*2.37;
+            panel(x-1,y-1,2,2,IRON,.27,.12);
+            disc(x,y,.81,INK,trim,.13);
+            disc(x,y,.54,grad(x,y-.5,x,y+.5,STEEL,BLACK,INK));
+            wire([x-.54,y,x+.54,y],apex?RED:AMBER,.17);
+          }
+        } else vent(-21.99,-3.22,8.68,6.44,12);
+        panel(-12.09,-6.77,5.37,13.54,armor,.89,.26,28);
+        for(let j=0;j<6;j++) box(-11.36,-5.09+j*1.81,.75,1.16,j%2?RED:AMBER);
+        if(apex) sides(() => conduit([-20,4.21,-11,4.21,-7,7.99,13.51,7.99],RED,.41));
       }),
-      ram:part(9,32,() => {
+      ram:part(14,34,() => {
         sides(() => {
-          bevel([-4,-.5,3.21,-.5,.59,14.51,-3.74,15.39],IRON,.33,47);
-          bevel([1.03,0,3.6,0,.74,14.48,-.67,15.09],trim,.24,28);
-          rivets(-2.64,.92,-2.68,13.93,8,.18);
+          tube(-6.52,10.53,5.41,1.24,STEEL);
+          tube(-6.64,10.53,2.38,1.51,IRON);
+          bevel([-4.33,-.36,4.2,-.36,-.17,14.91,-5.32,16.04,-5.63,13.46],IRON,.34,72);
+          bevel([1.44,0,4.18,0,-.08,14.86,-2.11,15.16],STEEL,.22,54);
+          rivets(-3.18,1,-4.49,13.64,8,.21);
+          local(g,.22,1.61,PI/2+.24);
+          hazard(0,0,12.78,1.53,8); g.restore();
+          for(let j=0;j<5;j++) {
+            const y=1.42+j*3, x=3.77-y*.29;
+            bevel([x-1,y-1.18,x+2.96,y-.33,x-1.62,y+1.24],m===1?STEEL:SILVER,.23,14);
+            wire([x-.76,y-.81,x+2.46,y-.31],CHALK,.16);
+            line(g,x-.48,y+.54,x+.64,y-.06,IRON,.15);
+          }
+          joint(-3.51,10.61,1.08,trim);
+        });
+      }),
+      turret:part(28,22,() => {
+        joint(0,0,9.72,IRON);
+        panel(-13.42,-6.73,6.14,13.46,BLACK,1.36,.32,49);
+        sides(() => {
+          panel(-12.88,.33,4.84,5.96,armor,.72,.2,21);
+          vent(-12.28,1.13,3.27,4.14,5);
+          tube(-8.93,7.88,9.3,.81,trim);
+        });
+        bevel(mirror([-10.77,5.6,-7.45,8.82,4.55,8.88,10.84,5.38,11.41,1.33]),armor,.46,146);
+        sides(() => {
+          bevel([-10.43,4.28,8.49,4.55,4.42,8.03,-7.13,7.84],armor,.28,43);
+          rivets(-6.85,7.31,4.38,7.47,7);
+          wire([-.69,5.54,4.5,5.54,7.32,4.38],apex?BRASS:OXIDE,.77);
+          if(apex) conduit([-8.53,3.43,6.01,3.43,9,2.65],RED,.49);
+          panel(-5.44,6.37,5.09,4.31,BLACK,.73,.24,19);
+          tube(-4.74,8.77,4.74,1.34,armor);
+          tube(-1.55,8.77,1.52,1.51,IRON);
+          eye(-.94,8.77,.77,m===1?GOLD:RED);
+          rivets(-4.82,6.9,-1.18,6.9,3);
+          // Armored mantlets stay fixed while the barrels slide through them.
           if(m>1) {
-            local(g,-.76,2.1,PI/2+.095); hazard(0,0,10.91,1.38,8); g.restore();
-            for(let j=1;j<=4;j++) {
-              const u=2.66-j*.6, y=j*3.14;
-              bevel([u-.73,y-1,u+1.95,y,u-1.12,y+1],STEEL,.21);
-            }
+            panel(7.64,.73,4.07,4.8,IRON,.69,.25);
+            tube(9.04,3.14,2.68,1.92,armor);
           }
         });
-      }),
-      turret:part(24,20,() => {
-        joint(0,0,9.45,IRON);
-        bevel(mirror([-11.45,5.2,-8,8.52,4.55,9.13,10.88,5.14,11.38,1.55]),armor,.41,145);
-        sides(() => {
-          bevel([-10.41,4.13,7.27,4.47,5.06,7.93,-7.17,7.61],armor,.26,33);
-          rivets(-6.77,6.98,4.47,7.24,7);
-          vent(-8.44,4.91,5.47,1.47,8);
-          wire([-.84,5.46,4.54,5.46,7.36,4.27],m===3?BRASS:OXIDE,.71);
-          if(m===3) conduit([-8.53,3.43,6.01,3.43,9,2.65],RED,.49);
-        });
-        panel(-8.32,-4.09,15.04,8.18,armor,1.32,.32,43);
-        joint(-3.88,0,3.22,trim);
+        panel(-8.7,-4.09,15.38,8.18,armor,1.32,.32,57);
+        joint(-4.27,0,3.21,trim);
         panel(.27,-2.78,4.87,5.56,IRON,.45,.18,13);
         vent(1.06,-1.94,3.16,3.88,6);
         eye(-7.01,-2.7,.57,RED);
-        if(m===3) reactor(-2.58,0,3.32,RED);
+        if(apex) reactor(-4.71,0,3.64,RED);
       }),
-      cannon:part(23,5,() => {
-        g.translate(-11.12,0); barrel(22.13,m===1?2.33:1.94,armor);
-        if(m>1) tube(11.67,0,1.47,1.7,trim);
-      }),
+      cannon:part(27,6,() => {
+        g.translate(-13,0);
+        sides(() => {
+          tube(3.64,2.09,10.31,.57,SILVER);
+          tube(3.45,2.09,7.7,.72,IRON);
+          tube(10.39,2.09,.89,.73,trim);
+          tube(13.29,2.09,1.1,.63,BLACK);
+        });
+        barrel(25.76,m===1?2.36:1.78,armor);
+        tube(13.8,0,1.51,1.78,trim);
+      },16),
       flank:part(15,7,() => {
         tube(-2,0,9.13,1.22,STEEL);
         tube(4.2,0,3,1.69,IRON);
@@ -967,149 +1123,278 @@
       })
     };
   });
-  const howitzer = part(28,5,() => { g.translate(-13.59,0); barrel(25.16,2.12,BLACK,true); });
+  const howitzer=part(28,5.2,() => {
+    panel(-13.58,-2.34,7.86,4.68,BLACK,.88,.22);
+    tube(-8.54,0,21.73,1.14,IRON);
+    sides(() => {
+      tube(-6.82,1.47,20.36,.55,STEEL);
+      tube(7.69,1.47,5.61,.68,BLACK);
+      wire([-6.52,1.43,12.73,1.43],BRASS,.23);
+    });
+    for(let j=0;j<9;j++) {
+      tube(-12.47+j*1.92,0,1.4,2.2,IRON);
+      tube(-12.17+j*1.92,0,.61,2.24,j%2?RED:BRASS);
+    }
+    conduit([-12.5,0,12.93,0],RED,.46);
+  },16);
   function drawLandship(f) {
-    const {c,t,walk,m,kick,aux,shadow,lock}=f, p=landship[m];
+    const {c,t,m,shadow,lock,vls}=f, p=landship[m], throttle=.25+.75*f.speed;
     for(let s=-1;s<=1;s+=2) {
+      // Campaign travel is cumulative in world units. One unit of chassis
+      // travel advances the ground run by exactly one world unit in reverse.
+      const distance=(s<0?f.trackL:f.trackR)/(f.world?f.scale:1);
+      const pitch=2.86, phase=frac(-distance/pitch);
       for(let j=0;j<(m===3?2:1);j++) {
-        const y=s*(m===3?12.53+j*5.33:14.24), w=m===3?.72:1;
+        const y=s*(m===3?13.48+j*5.47:15.23), w=m===3?.715:1;
         put(f,track,0,y,0,1,w);
-        if(!shadow) for(let n=0;n<19;n++)
-          put(f,cleat,(n-9.5+frac(walk*.94))*2.39,y,0,1,w);
-      }
-      if(m===3) for(let end=-1;end<=1;end+=2) {
-        const x=end*15, X=x+end*(1+4*lock), Y=s*(16.7+8.44*lock);
-        link(f,piston,x,s*9.36,X,Y,10,1.24);
-        put(f,shoe,X,Y,-end*s*.19,1,s);
-        if(!shadow && lock>.12) {
-          led(f,X,Y,4,RED,lock);
-          sparks(c,X,Y,6,t+end+s*.41,AMBER,7,lock);
+        if(shadow) continue;
+        for(let n=-7;n<=6;n++) {
+          const x=(n+phase)*pitch, fold=unit((19.99-abs(x))/1.62);
+          if(fold>.01) put(f,cleat,x,y,0,fold,w);
+        }
+        for(let end=-1;end<=1;end+=2) {
+          local(c,end*21.49,y,0,1,w);
+          put(f,sprocket,0,0,distance/2.55);
+          c.restore();
         }
       }
-      if(!shadow) for(let j=0;j<3;j++) {
-        const q=frac(t*.78+j/3);
-        blit(c,smoke,-23-10*q,s*(7.2+q*2),q*2,2.2+q*5,1.68+q*4,(1-q)*.59);
+      if(m===3) for(let end=-1;end<=1;end+=2) {
+        const x=end*15, y=s*10.68, X=x+end*(1.28+4.04*lock), Y=s*(16.22+9.27*lock);
+        const a=atan2(Y-y,X-x);
+        link(f,piston,x,y,X,Y,10,1.04);
+        put(f,outrigger,x+2.44*cos(a),y+2.44*sin(a),a);
+        put(f,shoe,X,Y,-end*s*(.09+.18*lock),1,s);
+        if(!shadow && lock>.78) {
+          const q=unit((lock-.78)/.22), burst=4*q*(1-q);
+          led(f,X,Y,4,RED,lock*.7);
+          if(burst>0) {
+            blit(c,dust,X+end*2*q,Y+s*3.3*q,a,2+q*5,3.2+q*6,burst*.87);
+            sparks(c,X,Y+s*2.31,7,t+end+s*.41,AMBER,9,burst);
+          }
+        }
+      }
+      if(!shadow) for(let j=0;j<5;j++) {
+        const q=frac(t*1.04+j/5+.13*s), r=1.94+q*(3.74+3*throttle);
+        blit(c,smoke,-23.8-(6.2+13*throttle)*q,s*(6.66+q*2.2)+q*sin(4*t+j),
+          q*2,r*1.32,r,(1-q)*.79*throttle);
       }
     }
-    put(f,p.ram,24,0); put(f,p.deck,0,0,0,1,1,true);
+    put(f,p.ram,25.04,0); put(f,p.deck,0,0,0,1,1,true);
     for(let s=-1;s<=1;s+=2) {
       lamp(f,26,s*8,s*.1);
       if(m<2) continue;
-      local(c,2,s*13.54,f.sec+s*.28);
-      put(f,p.flank,2.8-aux,0);
-      exhaustIfLit(f,10,0,0,16+pulse(t*35)*6,8,aux,true);
+      local(c,2,s*13.58,clamp(wrap(f.sec),-.52,.52)+s*.29);
+      put(f,p.flank,2.8-f.flankKick,0);
+      exhaustIfLit(f,10,0,0,16+pulse(t*35)*6,8,f.flankKick,true);
       c.restore();
-      if(!shadow && aux>.1) exhaust(c,-16,s*2.7,PI+s*.55,10,4.3,aux,true);
+    }
+    if(!shadow && m>=2 && vls>0) {
+      for(let j=0;j<4;j++) for(let n=-1;n<=1;n++)
+        glow(c,-21.04+2.23*j,n*2.37,2.04,HOT,vls*(.56+.4*pulse(17*t+j+n)));
+      for(let s=-1;s<=1;s+=2) {
+        const x=s<0?-21.04:-16.58, y=s*2.37;
+        for(let j=0;j<4;j++) {
+          const q=frac(t*2.34+j*.25);
+          blit(c,smoke,x-q*9,y+s*q*5,t+s*q,1+4*q,1.2+3*q,vls*(1-q)*.86);
+        }
+        exhaust(c,x,y,PI+s*.48,6+6*vls,4.28,vls,true);
+        flare(c,x,y,4.8,GOLD,vls);
+      }
     }
     local(c,1.76,0,f.aim);
     for(let j=0;j<(m===1?1:2);j++) {
-      const y=m===1?0:j?3.12:-3.12, k=j?max(aux,kick*.68):kick, x=16.55-k*3.1;
+      const y=m===1?0:j?3.14:-3.14, k=m===1?max(f.kick,f.kickL):j?f.kickR:f.kickL;
+      const x=21.52-k*3.14;
       put(f,p.cannon,x,y);
-      if(!shadow && k>.02) muzzle(c,x+11.11,y,0,8.87,k,t+j,GOLD);
+      if(!shadow && k>.005) muzzle(c,x+12.76,y,0,8.87,k,t+j,GOLD);
     }
     put(f,p.turret,0,0,0,1,1,true);
     if(m===3) {
-      put(f,howitzer,12.47-kick*2,0);
+      const power=max(lock,f.charge);
+      put(f,howitzer,14.86,0,0,1.16,1);
       if(!shadow) {
-        led(f,-2.58,0,5.97,RED);
-        glow(c,8,0,10,RED,.61,2.43);
-        for(let s=-1;s<=1;s+=2) bolt(c,2,1.54*s,15,1.54*s,t+s,CYAN,.32,.31+.6*f.charge);
+        led(f,-4.71,0,5.97,RED,.63+power*.51);
+        glow(c,8,0,11,RED,.26+.47*power,2.43);
+        for(let j=0;j<9;j++) glow(c,.78+j*1.92,0,2.61,j%2?RED:CYAN,power*beat(t*2-j*.09,.41),3.25);
+        for(let s=-1;s<=1;s+=2) bolt(c,-2,1.54*s,23,1.54*s,t+s,CYAN,.25+.14*power,.19+.78*power);
       }
     }
     c.restore();
   }
 
-  // ── Archangel. Folded radiator leaves, photovoltaic tiles and prism mirrors.
-  const orbital = variants(m => {
-    const trim=m===1?STEEL:BRASS;
+  // ── Archangel. Folded foil facets are baked in the same light as the bus.
+  function blanket(x,y,w,h) {
+    panel(x,y,w,h,'#b67621',.29,.15);
+    const foil=['#64320b','#8e5112','#fed067','#ffd584','#a76518','#ffea98','#c08734'];
+    for(let j=0;j<3;j++) for(let i=0;i<6;i++) {
+      const u=x+.18+i*(w-.36)/6, v=y+.19+j*(h-.38)/3;
+      const U=u+(w-.36)/6, V=v+(h-.38)/3;
+      const a=u+(.16+.68*rnd())*(U-u), b=v+(.16+.68*rnd())*(V-v);
+      poly([u,v,U,v,a,b],foil[floor(rnd()*7)]);
+      poly([u,v,u,V,a,b],foil[floor(rnd()*7)]);
+      poly([u,V,U,V,a,b],foil[floor(rnd()*7)]);
+      poly([U,v,U,V,a,b],foil[floor(rnd()*7)]);
+      wire([u,v,a,b,U,V],'#fff1af8b',.069);
+    }
+    wire([x+.23,y+h-.33,x+w-.23,y+h-.33],GOLD,.12);
+  }
+  const solarSweep=detail(3,11,() => {
+    sides(() => poly([-.56,.96,.91,.96,1.45,5.02,-.02,5.02],
+      grad(-.32,1.1,1.22,1.1,'#9ecaff00','#b8e7ff65','#fffce9ef','#c3ebff63','#aecbff00')));
+  },20);
+  const drum=detail(10,10,() => {
+    disc(0,0,4.72,grad(-3,-4,3,4,SILVER,IRON,BLACK),INK,.24);
+    disc(0,0,4.24,BLACK,BRASS,.2);
+    radial(10,i => {
+      disc(3.23,0,.89,INK,STEEL,.13);
+      disc(3.23,0,.66,rad(3.02,-.22,.94,WHITE,SILVER,IRON,BLACK));
+      disc(3.2,-.08,.22,WHITE);
+      if(i%2===0) ring(g,0,0,4.43,GOLD,.22,-.12,.12);
+    });
+    joint(0,0,2.1,STEEL);
+    eye(0,0,.91,VIOLET);
+  },20);
+  const orbital=variants(m => {
+    const apex=m===3, trim=m===1?STEEL:BRASS, tiles=m+1, pitch=18.6/tiles;
     return {
-      array:part(24,12,() => {
-        tube(-11.6,0,22.14,.91,trim);
-        joint(-9.45,0,1.64,STEEL);
-        const reach=m===1?7.32:11.72;
+      array:part(25,12,() => {
+        tube(-12.17,0,24.13,.72,STEEL);
+        joint(-10.54,0,1.39,trim);
         sides(() => {
-          const w=reach+6.84;
-          panel(-7.16,.36,w,5.18,trim,.67,.22,21);
-          panel(-6.63,.81,w-1.06,4.3,BLACK,.21,.13);
-          for(let i=0;i<(m===1?2:3);i++) {
-            const x=-6.32+i*5.62;
-            box(x,1,5.24,3.86,grad(x,1,x+5.24,4.86,'#10192f','#48557e','#202846','#67567b','#152234'));
-            for(let j=1;j<6;j++) box(x+j*.86,1,.085,3.85,'#c2d4ff89');
-            box(x,2.92,5.23,.14,trim);
-            wire([x,1,x+5.24,1,x+5.24,4.85],GOLD,.08);
+          tube(-10.44,1.44,21.72,.31,STEEL);
+          for(let j=0;j<5;j++) {
+            const x=-10.34+4.21*j;
+            wire([x,1.36,x+2.11,.13,x+4.21,1.36],SILVER,.27);
           }
-          rivets(-5.57,5.32,reach-1.47,5.32,9,.092);
-          if(m===3) conduit([-6,.54,9.51,.54,11.05,1.36],VIOLET,.33);
-        });
-        tube(-6.4,0,reach+5.95,.29,trim);
-      }),
-      bus:part(33,23,() => {
-        sides(() => {
-          for(let i=0;i<6;i++) panel(-14.98+i*1.52,2.91,1.24,6.21-i*.32,STEEL,.26,.13);
-          tube(-14.81,4.15,24.32,.84,trim);
-          bevel([-11.9,2,-9.83,8.72,-.84,10.83,6.55,7.74,11.78,3.08],BLACK,.26,56);
-          vent(-7.73,5.39,6.54,2.45,9,trim);
-          if(m>1) for(let j=0;j<4;j++) {
-            const x=-5.53+j*2.36;
-            tube(x,8.28,2.19,.8,trim); box(x+.3,7.81,1.49,.89,VIOLET);
+          for(let i=0;i<tiles;i++) {
+            const x=-7.38+i*pitch, w=pitch-.36;
+            panel(x-.17,.47,pitch-.03,5.01,BRASS,.27,.13);
+            box(x,.8,w,4.35,'#070f2b');
+            box(x+.11,.91,w-.22,4.13,grad(x,.79,x+w,5.14,
+              '#152a63','#284b99','#121e4e','#28377c','#102955'));
+            for(let j=1;j<7;j++) box(x+j*w/7,.91,.061,4.13,'#accbff97');
+            for(let j=1;j<4;j++) box(x+.11,.91+j*1.03,w-.22,.077,j===2?SILVER:'#040d24');
+            wire([x+.08,.88,x+w-.12,.88,x+w-.12,5.03],SILVER,.1);
+            tube(x-.24,3.02,.31,.87,BRASS);
+            rivets(x+.37,5.29,x+w-.46,5.29,3,.09);
           }
-          eye(6.08,6.19,.88,VIOLET);
+          tube(-8.34,.36,19.63,.19,trim);
+          tube(10.72,.29,1.42,.48,IRON);
+          box(11.91,.03,.27,.52,SILVER);
         });
-        bevel(mirror([-13.53,3.64,-5.21,8.51,4.88,8.45,12.16,3.73,15.3,1.98]),m===1?IRON:BLACK,.41,105);
+      },17),
+      bus:part(36,22,() => {
         sides(() => {
-          wire([-11.36,3.84,-4.52,7.84,4.54,7.85,11.42,3.57],trim,.69);
-          rivets(-2.9,7.08,3.14,7.08,5);
+          for(let j=0;j<6;j++) panel(-15.43+j*1.49,2.54,1.26,6.7-j*.36,STEEL,.16,.11);
+          tube(-15.76,5.21,27.92,.59,STEEL);
+          tube(-11.72,8.47,20.73,.42,trim);
+          for(let j=0;j<5;j++) {
+            const x=-11.43+j*4;
+            wire([x,8.41,x+2,5.21,x+4,8.41],SILVER,.34);
+          }
+          blanket(-5.33,6.22,9.77,3.43);
+          joint(6.49,7.16,1.59,trim);
         });
-        tube(7.5,0,8.44,2.5,trim); eye(13.08,0,1.89,VIOLET);
-        joint(-8.31,0,4.13,STEEL);
-        local(g,-8.31,0);
-        radial(8,() => eye(2.59,0,.67,GOLD));
-        g.restore();
-        reactor(1,0,m===3?6.81:5.46,VIOLET,trim);
-        if(m===3) {
-          local(g,1,0);
-          radial(6,i => poly([0,0,3.65,-2.1,3.65,2.1],i%2?'#bc81ff':'#7959ec',GOLD,.13));
-          disc(0,0,3.7,rad(0,0,3.7,WHITE,'#eaceffb2','#bc55ff00'));
+        bevel(mirror([-16.77,3.15,-10.96,6.84,-5.21,7.63,4.88,7.35,13.2,4.44,16.54,2.21]),
+          '#222d3c',.39,154);
+        sides(s => {
+          bevel([-14.26,2.63,-10.22,5.84,5.29,6.67,11.46,3.72,7.96,2.51],BLACK,.24,42);
+          wire([-11.36,3.84,-4.62,7.33,4.54,6.89,11.42,3.57],trim,.49);
+          blanket(-10.73,4.42,5.93,2.54);
+          blanket(6.22,2.19,5.33,2.51);
+          tube(10.23,1.78,5.79,.74,STEEL);
+          eye(13.97,1.8,.67,s>0?CYAN:GOLD);
+          // Offset dish, feedhorn and three titanium stays.
+          local(g,-13.89,5.02,.36,1,.74);
+          disc(0,0,3.09,rad(.73,.78,3.98,INK,IRON,STEEL,SILVER),INK,.25);
+          ring(g,0,0,2.79,CHALK,.19);
+          radial(3,() => wire([.27,0,2.69,0],SILVER,.16));
+          joint(.12,0,.84,BRASS);
+          g.restore();
+        });
+        blanket(-16.07,-2.06,4.72,4.12);
+        tube(8.33,0,8.79,1.41,trim);
+        tube(14.72,0,2.54,1.78,BLACK);
+        eye(16.22,0,1.12,VIOLET);
+        disc(-7.89,0,5.17,INK,STEEL,.31);
+        reactor(2,0,apex?6.32:5.41,VIOLET,trim);
+        if(apex) {
+          local(g,2,0);
+          radial(6,i => {
+            poly([0,0,3.51,-2.03,3.51,2.03],i%2?'#b889fc':'#5945b7',GOLD,.13);
+            wire([2.29,-1.33,2.29,1.33],ICE,.12);
+          });
+          disc(0,0,3.8,rad(-.56,-.86,4,WHITE,'#eaceffb2','#bc55ff00'));
           g.restore();
         }
-      }),
-      mirror:part(11,7,() => {
-        tube(-5.21,0,9.21,.81,STEEL);
-        joint(-3.82,0,1.29,BRASS);
-        disc(1.88,0,3.14,INK,BRASS,.35);
-        ring(g,1.88,0,2.49,VIOLET,.42);
-        poly([-.34,0,1.88,-1.92,4.17,0,1.88,1.92],grad(0,-1,4,1,BLUE,WHITE,VIOLET),GOLD,.14);
-      })
+      },14),
+      mirror:part(15,9,() => {
+        tube(-7.06,0,10.97,.84,STEEL);
+        joint(-5.77,0,1.24,BRASS);
+        bevel([-4.32,0,-1.83,-2.89,4.56,-4.13,7.11,0,4.56,4.13,-1.83,2.89],BRASS,.24,28);
+        poly([-3.52,0,-1.5,-2.42,4.28,-3.57,6.51,0,4.28,3.57,-1.5,2.42],
+          grad(-1,-2,4,3,'#411c66','#9950e4','#fff8e5','#c3a6ff','#7040a9','#362960'),GOLD,.22);
+        sides(() => {
+          wire([-3.38,0,2.19,1.53,4.19,3.37],GOLD,.17);
+          wire([-1.28,2.24,2.19,1.53,6.23,0],ICE,.14);
+          line(g,4.27,3.61,6.48,.19,CHALK,.21);
+        });
+        wire([-3.36,0,6.31,0],GOLD,.29);
+        eye(2.24,0,.79,VIOLET);
+      },17)
     };
   });
   function drawSatellite(f) {
-    const {c,m,t,charge,shadow}=f, p=orbital[m];
+    const {c,m,t,charge,shadow}=f, p=orbital[m], open=charge*charge*(3-2*charge);
     for(let s=-1;s<=1;s+=2) {
       const count=m===3?2:1;
       for(let j=0;j<count;j++) {
         const d=count===2?(j?1:-1):0;
-        const a=s*(PI/2-d*(.33+.08*charge)+.069*sin(t*.87)+.13*(1-f.enter));
-        const x=d*6.6, y=s*6.15;
-        put(f,p.array,x+cos(a)*10.48,y+sin(a)*10.48,a,1,.82+.18*charge+.08*sin(t*.74));
+        const a=s*(PI/2-d*(.32+.065*open)+.041*sin(t*.83)+.09*(1-f.enter));
+        const reach=m===1?.85:m===2?1:.92;
+        local(c,d*6.47,s*6.13,a,reach,.89+.1*open+.05*sin(t*.74));
+        put(f,p.array,10.61,0);
+        if(!shadow) {
+          const q=frac(t*.207+.11*s+.047*d), u=q*18.6;
+          const k=sin(PI*q)**2;
+          add(c,.74*k);
+          blit(c,solarSweep,3.23+u,0,0,min(1,u/1.46,(18.6-u)/1.46),1);
+          c.restore();
+          glow(c,3.23+u,0,2.48,ICE,.32*k,6.29);
+          const puff=beat(t*.52+j*.43+s*.23,.13);
+          if(puff>0) {
+            exhaust(c,22.63,0,0,2.7+3*puff,1.73,puff*.68);
+            blit(c,smoke,24.14+2*(1-puff),0,0,2.17,1.17,puff*.56);
+          }
+        }
+        c.restore();
       }
     }
     put(f,p.bus,0,0,0,1,1,true);
-    if(m>1) for(let s=-1;s<=1;s+=2) for(let j=0;j<(m===3?2:1);j++) {
-      const d=j?-1:1, a=(j?PI:0)+s*d*(.39+.19*sin(t*.96)+charge*.3);
-      const x=d*8.23+cos(a)*5, y=s*3.34+sin(a)*5;
-      put(f,p.mirror,x,y,a);
+    if(shadow && m===1) return;
+    if(!shadow) {
+      // The Geneva-like index dwells between slots while the carrier revolves.
+      const step=t*.94, q=unit((frac(step)-.53)/.47);
+      put(f,drum,-7.89,0,t*.19+(floor(step)+q*q*(3-2*q))*TAU/10);
+    }
+    if(m>=2) for(let s=-1;s<=1;s+=2) for(let j=0;j<(m===3?2:1);j++) {
+      const d=j?-1:1, a=s*(.18+.53*open+.045*sin(t*.97+j));
+      const x=j?-9.3:9.52, y=s*3.65, reach=.69+.31*open;
+      local(c,x,y,d*a,d,1);
+      put(f,p.mirror,5.77*reach,0,0,reach,.47+.53*open);
+      c.restore();
       if(!shadow) {
-        const u=x+1.88*cos(a), v=y+1.88*sin(a);
-        led(f,u,v,4.27,VIOLET);
-        if(m===3) bolt(c,u,v,1,0,t+s+j,j?GOLD:VIOLET,.26,.38+charge*.47);
+        const u=x+d*8.01*reach*cos(a), v=y+8.01*reach*sin(a);
+        led(f,u,v,3.02,VIOLET,.48+open*.52);
+        if(open>.04) laser(c,u,v,2,0,j?GOLD:VIOLET,.21+.1*open,open*.81);
       }
     }
     if(!shadow) {
-      flare(c,1,0,5.6+m+charge*4.1,VIOLET,f.light);
-      add(c,.8);
+      flare(c,2,0,4.47+m+charge*3.61,VIOLET,.54+.37*charge);
+      add(c,.73);
       for(let i=0;i<m+1;i++) {
         const a=t*1.29+TAU*i/(m+1);
-        ring(c,1,0,4.8+.47*m,i%2?GOLD:ICE,.28,a,a+.72);
+        ring(c,2,0,4.23+.48*m,i%2?GOLD:ICE,.24,a,a+.72);
       }
       c.restore();
     }
@@ -1413,84 +1698,174 @@
     c.restore();
   }
 
-  // ── Hive-Mind. Open ring segments allow the machinery below to show through.
-  function hexBand(r, width, armor, trim, ports) {
-    return part(2*r+3,2*r+3,() => {
-      const u=r*.866, v=u-width;
-      radial(6,i => {
-        const a=r*.5-.46, b=a-width*.57;
-        bevel([v,-b,v+.79,-b-.51,u-.55,-a,u,-a+.72,u,a-.72,u-.55,a,v+.79,b+.51,v,b],
-          armor,.31,36);
-        wire([u-.97,-a+.32,u-.48,-a+1.1,u-.48,a-1.1,u-.97,a-.32],trim,.38);
-        const len=a*.69;
-        if(ports===6 || ports===4 && i%3!==0) {
-          panel(v+.41,-len,width-1.53,len*2,INK,.61,.18);
-          const x=v+width*.36;
-          conduit([x,-len+.68,x,len-.68],i%2?GREEN:CYAN,.65);
-          for(let j=-1;j<=1;j++) box(x+.36,j*len*.51-.19,.81,.38,MINT);
-        } else {
-          vent(v+.72,-len*.64,width-1.63,len*1.28,4);
-          rivets(v+.53,-b+.78,v+.53,b-.78,4);
-        }
-        joint(v+width*.5,a-.66,.89,trim);
+  // ── Hive-Mind. The load-bearing hexagon, launch mouths and relay towers
+  // keep their heading. Only the independently suspended capacitors turn.
+  function capacitor(r,w,trim,ports) {
+    return part(2*r+1,2*r+1,() => {
+      const pitch=TAU/ports;
+      ring(g,0,0,r-w/2,INK,w);
+      ring(g,0,0,r-.21,trim,.27);
+      ring(g,0,0,r-w+.17,STEEL,.22);
+      radial(ports,() => {
+        const x=r-w*.52;
+        ring(g,0,0,x,IRON,w*.69,-pitch*.42,pitch*.42);
+        ring(g,0,0,x+.32,STEEL,w*.21,-pitch*.39,pitch*.39);
+        ring(g,0,0,x-.21,BLACK,w*.42,-pitch*.33,pitch*.33);
+        ring(g,0,0,x-.23,GREEN,w*.24,-pitch*.29,pitch*.29);
+        ring(g,0,0,x-.23,MINT,w*.1,-pitch*.19,pitch*.19);
+        local(g,0,0,pitch*.5);
+        panel(r-w+.19,-.61,w-.38,1.22,trim,.21,.13);
+        rivets(x,-.27,x,.27,2,.11);
+        g.restore();
       });
-    });
+    },16);
   }
-  const hive = variants(m => ({
-    base:part(34,34,() => {
-      hexPath(g,0,0,16.49); finish(rad(0,0,17,IRON,BLACK,INK),STEEL,.29);
-      radial(6,() => {
-        bevel([4,-1,12,-6.41,14.12,-3.2,14.12,3.2,12,6.41,4,1],skin[m],.28,28);
-        vent(9.4,-2.83,2.95,5.66,5);
-        conduit([5.62,0,7.25,0,11.58,4.26],GREEN,.4);
-      });
-    }),
-    outer:hexBand(m===1?18.67:m===2?20.17:22,5.3,skin[m],edge[m],m===1?4:6),
-    core:part(19,19,() => {
-      reactor(0,0,8.34,GREEN,edge[m]);
-      if(m>=2) {
-        disc(0,0,5.08,rad(0,0,5.08,MINT,'#205263',INK),edge[m],.41);
-        radial(6,() => wire([.19,0,3.93,0],STEEL,.25));
-        eye(0,0,3.03,m===3?MINT:GREEN);
-        ring(g,0,0,4.31,GOLD,.27);
-      }
-    }),
-    vane:part(9,5,() => {
-      bevel([-4.18,-1.33,2.53,-2.22,4.28,0,2.53,2.22,-4.18,1.33,-2,0],skin[m],.22,17);
-      conduit([-.72,-1,2.39,0,-.72,1],GREEN,.46);
-      if(m>=2) eye(1.16,0,1.29,m===3?CYAN:GOLD);
-    })
-  }));
-  const middle = hexBand(14.8,4.27,IRON,STEEL,6), inner = hexBand(10.42,2.7,BLACK,BRASS,0);
+  const iris=detail(6.6,6.6,() => {
+    disc(0,0,3.13,rad(0,0,3.13,GREEN,'#163235',INK),STEEL,.16);
+    radial(6,() => {
+      bevel([.59,-.69,1.33,-2.36,2.47,-1.31,2.84,.1,1.28,.82],IRON,.13);
+      wire([1.42,-2.13,2.4,-1.12,2.56,-.41],MINT,.19);
+    });
+    ring(g,0,0,1.09,GREEN,.22);
+  },19);
+  const repairDish=detail(8,8,() => {
+    disc(0,0,3.62,grad(-3,-3,3,3,SILVER,IRON,BLACK),INK,.25);
+    disc(0,0,3.11,rad(.49,.49,3.48,BLACK,'#285359',GREEN,INK),BRASS,.16);
+    radial(8,() => wire([.73,0,2.76,0],STEEL,.19));
+    ring(g,0,0,2.11,MINT,.19);
+    eye(0,0,1.24,GOLD);
+  },17);
+  const hive=variants(m => {
+    const r=18+2*m, rim=r*.866, bayR=rim-3.62, apex=m===3;
+    const armor=m===1?'#344553':m===2?'#263c48':'#1d293c', trim=apex?BRASS:STEEL;
+    return {
+      base:part(54,46,() => {
+        hexPath(g,0,0,r); finish(grad(-7,-rim,7,rim,IRON,BLACK,INK),INK,.63);
+        hexPath(g,0,0,r-.63); finish(null,trim,.41);
+        disc(0,0,rim-6.29,rad(0,0,rim-6.29,INK,'#115548',INK),BLACK,.27);
+        radial(6,j => {
+          const wing=r*.5;
+          bevel([rim-6.1,-wing*.62,rim-1,-wing+.56,rim-.19,-wing+1.53,rim-.19,wing-1.53,
+            rim-1,wing-.56,rim-6.1,wing*.62,rim-7.09,3.67,rim-7.09,-3.67],armor,.27,42);
+          bevel([rim-5.46,-6.94,rim-1.11,-8.48,rim-1.11,-4.44,rim-3,-3.36,rim-5.91,-4.32],BLACK,.19,12);
+          vent(rim-4.66,-6.82,2.82,2.06,4);
+          wire([rim-1.2,4.7,rim-1.2,7.44,rim-4.09,6.11],trim,.28);
+          rivets(rim-.63,-6.38,rim-.63,6.38,7,.13);
+          // Six stationary iris wells, two secured behind armor on Mk I.
+          hexPath(g,bayR,0,3.78,PI/6); finish(INK,trim,.24);
+          disc(bayR,0,3.14,rad(bayR,0,3.14,MINT,GREEN,INK),BLACK,.19);
+          if(m===1 && j%3===1) {
+            panel(bayR-2.64,-2.71,5.28,5.42,BLACK,.98,.26);
+            vent(bayR-1.94,-1.83,3.88,3.66,5);
+            wire([bayR-1.83,2.18,bayR+1.83,2.18],GREEN,.29);
+          }
+        },PI/6);
+        radial(6,j => {
+          const nose=j===0?2.13:j===3?.12:1.03;
+          bevel([r-8.18,0,r-5.92,-2.44,r-1.61,-2.12,r+nose,0,r-1.61,2.12,r-5.92,2.44],armor,.31,19);
+          bevel([r-7.52,0,r-4.9,-1.33,r-.31,0,r-4.9,1.33],BLACK,.16);
+          wire([r-5.51,-.79,r-2.33,0,r-5.51,.79],apex?GOLD:CYAN,.26);
+          if(j===0) {
+            eye(r-.39,0,1.13,MINT);
+            sides(() => wire([r-5.37,1.86,r-1.46,1.57,r+1.21,.22],MINT,.27));
+          }
+        });
+        sides(() => {
+          bevel([-r+.31,.34,-r+5.98,1.88,-r+4.33,6.01,-r+.31,5.43,-r-1.16,3.34],BLACK,.29,18);
+          tube(-r-.94,3.32,4,1.18,IRON);
+          box(-r-.95,2.51,.47,1.62,GREEN);
+        });
+      }),
+      outer:capacitor(rim-6.97,2.79,trim,12),
+      core:part(16,16,() => {
+        const core=m===1?6.79:m===2?5.52:4.58;
+        reactor(0,0,core,GREEN,trim);
+        if(m>=2) {
+          hexPath(g,0,0,core*.66,PI/6); finish(INK,trim,.21);
+          radial(6,j => {
+            poly([0,0,core*.46,-core*.26,core*.46,core*.26],
+              j%2?'#279782':'#61e9c9',BLACK,.11);
+          });
+          eye(0,0,core*.29,apex?ICE:GOLD);
+          if(apex) ring(g,0,0,core*.62,MINT,.29);
+        }
+      },21),
+      vane:part(9,6,() => {
+        bevel([-4.13,-1.09,-.92,-2.34,3.28,-1.33,4.17,0,3.28,1.33,-.92,2.34,-4.13,1.09],
+          BLACK,.23,21);
+        tube(-3.12,0,6.37,1.24,trim);
+        for(let j=0;j<4;j++) tube(-2.84+1.19*j,0,.71,1.68,IRON);
+        eye(2.61,0,1.13,CYAN);
+      },16)
+    };
+  });
+  const middle=capacitor(9.13,2.33,STEEL,9), inner=capacitor(6.57,1.73,BRASS,6);
   function drawHive(f) {
-    const {c,t,m,shadow}=f, p=hive[m], a=t*(.26+1.12*f.fire+1.26*f.hot);
-    if(!shadow) put(f,p.base,0,0,0,1,1,true);
-    put(f,p.outer,0,0,a);
-    if(shadow) {
-      put(f,p.base,0,0,0,.71);
-      return;
+    const {c,t,m,shadow,launch}=f, p=hive[m], r=18+2*m, bayR=r*.866-3.62;
+    const bk=clamp(f.bank,-.5,.5), ab=abs(bk), power=max(f.charge,launch);
+    if(!shadow) {
+      // The projected field stays below the hull even when it rolls.
+      local(c,0,3.19+.43*sin(2*t),0,1,.9);
+      const q=frac(t*.91), d=r+.77+q*3.4;
+      glow(c,0,0,r*1.54,GREEN,.44+.15*power);
+      add(c,.31+.28*pulse(t*3.2));
+      ring(c,0,0,r+.56,GREEN,.83);
+      for(let j=0;j<6;j++) ring(c,0,0,r+.59,MINT,.25,j*PI/3+.12,j*PI/3+.67);
+      c.restore();
+      add(c,(1-q)*.4);
+      ring(c,0,0,d,MINT,.38);
+      c.restore(); c.restore();
     }
-    if(m>=2) put(f,middle,0,0,-a*1.68);
-    if(m===3) put(f,inner,0,0,a*2.46);
-    const n=m>1?6:4;
-    for(let i=0;i<n;i++) {
-      const b=TAU*i/n+PI/2, r=(m===1?17.64:20.09)+.75*sin(t*1.92+i);
-      const x=cos(b)*r, y=sin(b)*r;
-      put(f,p.vane,x,y,b);
-      led(f,x,y,3.56,i%2?CYAN:GREEN);
-      if(!shadow && m>=2 && i%3===0) {
-        put(f,sensor,x,y,-a,.81);
-        if(f.hot) bolt(c,x,y,0,0,t+i,MINT,.31,.74);
+    local(c,0,bk*1.84,0,1-ab*.28);
+    put(f,p.base,0,0,0,1,1,true);
+    if(!shadow) {
+      for(let s=-1;s<=1;s+=2) {
+        exhaust(c,-r-.74,s*3.32,PI,3.57+f.speed*3.53+pulse(t*18+s),2.24,.64);
+        if(ab>0) {
+          c.save(); c.globalAlpha=alpha(c)*ab;
+          line(c,-r*.44,s*r*.84,r*.44,s*r*.84,s*bk<0?ICE:INK,s*bk<0?.76:1.74);
+          glow(c,0,s*r*.75,r*.68,ICE,s*bk<0?.66:0,3.43);
+          c.restore();
+        }
+      }
+      for(let j=0;j<6;j++) {
+        const a=PI/6+j*PI/3, x=bayR*cos(a), y=bayR*sin(a);
+        const active=m>1 || j%3!==1, open=launch*(.77+.23*pulse(t*18-j*1.41));
+        if(active) {
+          put(f,iris,x,y,a+open*.74);
+          add(c,.71+.26*open);
+          dot(c,x,y,.86+open*1.28,MINT);
+          ring(c,x,y,1.29+open*1.11,ICE,.22);
+          c.restore();
+          glow(c,x,y,3.17+open*3.41,GREEN,.49+.26*pulse(t*3.28+j)+open*.44);
+          if(open) flare(c,x,y,3.87,MINT,open,a);
+        }
+      }
+      const a=.21*t+.12*sin(t*1.03)+.23*power;
+      put(f,p.outer,0,0,a);
+      if(m>=2) put(f,middle,0,0,-a*1.62, m===3?1.14:1);
+      if(m===3) {
+        put(f,inner,0,0,a*2.61,1.16);
+        for(let j=0;j<3;j++) {
+          const b=a*2.61+j*TAU/3, e=b+.48*sin(t*2.4+j);
+          bolt(c,6.49*cos(b),6.49*sin(b),12.32*cos(e),12.32*sin(e),t+j,
+            j===1?CYAN:MINT,.24+.09*power,.62+.29*pulse(15*t+j));
+        }
+      }
+      put(f,p.core);
+      flare(c,0,0,4.93+2.52*power,GREEN,.6+.27*pulse(t*3.26));
+      if(m===3) flare(c,0,0,2.72,ICE,.81,t*.29);
+    }
+    if(m>=2) {
+      put(f,repairDish,-r+3.87,0,0,.96);
+      led(f,-r+3.87,0,3.62,GREEN,.69+.31*pulse(t*4));
+      for(let s=-1;s<=1;s+=2) {
+        const a=s*PI/3;
+        put(f,p.vane,(r-1.79)*cos(a),(r-1.79)*sin(a),a);
+        led(f,(r+.82)*cos(a),(r+.82)*sin(a),3.12,CYAN);
       }
     }
-    put(f,p.core,0,0,-a*.5);
-    if(!shadow) {
-      flare(c,0,0,7.56+4*f.charge,GREEN,f.light);
-      add(c,.64);
-      ring(c,0,0,6.31,GOLD,.41,t*2,t*2+1.44);
-      ring(c,0,0,6.31,MINT,.41,t*2+PI,t*2+4.58);
-      c.restore();
-    }
+    c.restore();
   }
   const painters=[drawStrider,drawCarrier,drawLandship,drawSatellite,drawTitan,drawHive];
 
@@ -1510,22 +1885,130 @@
   function bolt(c,x,y,X,Y,t,col=CYAN,w=.4,k=1) {
     const dx=X-x, dy=Y-y, d=hypot(dx,dy);
     if(d<.05 || k<.005) return;
-    const n=clamp(Math.ceil(d/2.8),5,21), jitter=min(.098,4.6/d), phase=floor(t*19);
+    const step=floor(t*24)*149+floor(x)*31+floor(y)*73+floor(X)*113+floor(Y)*179;
+    const short=d<10, n=short?5:clamp(Math.ceil(d/3.4),8,32), jitter=min(d*.15,2*d/n,11);
+    const forks=short?0:d<24?2:3, side=dischargeNoise(step)<.5?-1:1;
     add(c,k);
-    c.beginPath(); c.moveTo(x,y);
+    c.translate(x,y); c.rotate(atan2(dy,dx));
+    const base=alpha(c), node=min(w,d*(short?.034:.055));
+    c.beginPath(); c.moveTo(0,0);
     for(let i=1;i<n;i++) {
-      const q=i/n, e=sin(i*74.319+phase*13.17)*sin(i*21.4+phase)*jitter;
-      c.lineTo(x+dx*q-dy*e,y+dy*q+dx*e);
+      const u=d*(i+.42*(dischargeNoise(step-i)-.5))/n;
+      c.lineTo(u,(dischargeNoise(step+i)-.5)*jitter);
     }
-    c.lineTo(X,Y);
-    c.strokeStyle=col; c.lineWidth=w*2.3; c.stroke();
-    c.strokeStyle=ICE; c.lineWidth=w*.79; c.stroke();
+    c.lineTo(d,0);
+    c.globalAlpha=base*.16; c.strokeStyle=col; c.lineWidth=w*4.4; c.stroke();
+    c.globalAlpha=base*.84; c.lineWidth=w*1.9; c.stroke();
+    c.globalAlpha=base; c.strokeStyle=WHITE; c.lineWidth=w*.65; c.stroke();
+
+    // Branch from the outward bend in each section of the leader's middle span.
+    const first=Math.ceil(n*.28+.21), span=floor(n*.74-.21)-first+1;
+    for(let j=0;j<forks;j++) {
+      const key=step+40+j*9, s=j%2?-side:side;
+      const end=first+floor((j+1)*span/forks);
+      let i=first+floor(j*span/forks), v=dischargeNoise(step+i);
+      for(let p=i+1;p<end;p++) {
+        const offset=dischargeNoise(step+p);
+        if(s*(offset-v)>0) { i=p; v=offset; }
+      }
+      let u=d*(i+.42*(dischargeNoise(step-i)-.5))/n;
+      v=(v-.5)*jitter;
+      const a=s*(22+22*dischargeNoise(key+1))*PI/180, count=dischargeNoise(key+2)>.5?3:2;
+      const len=min(d,124)*(.18+.12*dischargeNoise(key+3))/count;
+      for(let m=0;m<count;m++) {
+        const b=a+(m===0?0:s*(m===1?.36:-.32)*(.6+dischargeNoise(key+4+m)));
+        const U=u+len*cos(b), V=v+len*sin(b), h=w*.66*(1-m/count), tip=w*.66*(1-(m+1)/count);
+        c.globalAlpha=base*.25; line(c,u,v,U,V,col,2.1*(h+tip));
+        c.globalAlpha=base;
+        c.beginPath(); c.moveTo(u,v-h); c.lineTo(U,V-tip);
+        c.lineTo(U,V+tip); c.lineTo(u,v+h); c.closePath();
+        c.fillStyle=m?col:ICE; c.fill();
+        u=U; v=V;
+      }
+    }
+    glow(c,0,0,node*4.6,col,.88);
+    ring(c,0,0,node*(1.28+.53*dischargeNoise(step+70)),col,node*.32);
+    dot(c,0,0,node*.84,WHITE);
+    flare(c,d,0,node*5.6,col,1,PI*.5);
+    if(!short) {
+      const ticks=dischargeNoise(step+71)>.5?3:2;
+      c.beginPath();
+      for(let j=0;j<ticks;j++) {
+        const a=step*.51+j*TAU/ticks, len=node*(3.6+3*dischargeNoise(step+72+j));
+        const u=cos(a)*len, v=sin(a)*len;
+        c.moveTo(d,0); c.lineTo(d+u*.42-v*.16,v*.42+u*.16);
+        c.lineTo(d+u*.61+v*.07,v*.61-u*.07); c.lineTo(d+u,v);
+      }
+      c.strokeStyle=ICE; c.lineWidth=node*.46; c.stroke();
+    }
     c.restore();
   }
-  function laser(c,x,y,X,Y,col,w=.57,k=1) {
-    add(c,k*.27); line(c,x,y,X,Y,col,w*4.2); c.restore();
-    add(c,k); line(c,x,y,X,Y,col,w*1.64); line(c,x,y,X,Y,WHITE,w*.5); c.restore();
-    glow(c,X,Y,w*6,col,k);
+  function dischargeNoise(n) {
+    n=Math.imul(n^(n>>>16),0x7feb352d);
+    n=Math.imul(n^(n>>>15),0x846ca68b);
+    return ((n^(n>>>16))>>>0)/4294967296;
+  }
+  // The local X axis follows the beam. A scaled full arc stays one ring in WREC.
+  function shockRing(c,x,y,a,r,col,w,depth=.32) {
+    local(c,x,y,a,depth,1);
+    ring(c,0,0,r,col,w);
+    c.restore();
+  }
+  function pressureCone(c,r,col) {
+    const base=alpha(c);
+    c.beginPath(); c.moveTo(0,0); c.lineTo(3.8*r,-1.72*r); c.lineTo(3.8*r,1.72*r); c.closePath();
+    c.globalAlpha=base*.28; c.fillStyle=col; c.fill();
+    c.globalAlpha=base*.73; shockRing(c,3.8*r,0,0,1.72*r,col,.23*r);
+    c.globalAlpha=base;
+  }
+  function impactSpray(c,x,y,a,reach,t,col,count,drops=false) {
+    local(c,x,y,a);
+    const base=alpha(c);
+    for(let i=0;i<count;i++) {
+      const age=t*(drops?2.43:4.17)+i*.618, q=frac(age), key=floor(age)*53+i;
+      const b=(i%2?1:-1)*(.22+1.16*dischargeNoise(key));
+      const len=reach*(.55+.54*dischargeNoise(key+19)), u=len*cos(b), v=len*sin(b);
+      const size=reach*((drops?.013:.023)+.019*(1-q));
+      c.globalAlpha=base*(1-q*q);
+      line(c,u*q,v*q,u*(q+.17),v*(q+.17),i%3?WHITE:col,size);
+      if(drops && i%3===0) dot(c,u*(q+.17),v*(q+.17),size*1.32,WHITE);
+    }
+    c.restore();
+  }
+  function laser(c,x,y,X,Y,col,w=.57,k=1,t=frame.t||0) {
+    const dx=X-x, dy=Y-y, d=hypot(dx,dy);
+    if(d<.01 || k<.005) return;
+    col=col||CYAN;
+    const a=atan2(dy,dx), charge=frac(t*3.2+a/TAU), hot=pulse(t*43+a), r=min(w,d*.075);
+    add(c,k);
+    c.translate(x,y); c.rotate(a);
+    const base=alpha(c);
+    glow(c,d*.5,0,d*.76,col,.43,w*5.4);
+    c.globalAlpha=base*.15; line(c,0,0,d,0,col,w*4.6);
+    c.globalAlpha=base*(.74+.24*hot); line(c,0,0,d,0,col,w*(1.48+.38*hot));
+    c.globalAlpha=base; line(c,0,0,d,0,WHITE,w*.53);
+    const nodes=d>24*w?3:2;
+    for(let j=0;j<nodes;j++) {
+      const q=frac(t*2.68+j/nodes), u=d*q, len=min(w*9,d*.13);
+      c.globalAlpha=base*sin(PI*q);
+      glow(c,u-len*.27,0,len,col,.89,r*3.12);
+      line(c,u-len*.61,0,u,0,ICE,r*1.06);
+      dot(c,u,0,r*1.07,WHITE);
+    }
+    c.globalAlpha=base;
+    pressureCone(c,r,col);
+    flare(c,0,0,r*(5.83-2.31*charge),col,.63+.37*charge,PI*.5);
+    c.globalAlpha=base*(1-charge);
+    shockRing(c,-r*charge*2,0,-.13,r*(1.6+charge*2.2),ICE,r*.34);
+
+    const hit=frac(t*3.76+a/TAU);
+    c.globalAlpha=base*(1-hit);
+    shockRing(c,d,0,.21,r*(2+6.6*hit),col,r*.51,.52);
+    c.globalAlpha=base;
+    flare(c,d,0,r*(5.8+1.77*pulse(t*59)),col,1,PI*.5+.21);
+    glow(c,d,0,2.65*r,WHITE,.91);
+    impactSpray(c,d,0,PI,14*r,t,col,7);
+    c.restore();
   }
   function muzzle(c,x,y,a,r,k,t,col) {
     if(k<.005) return;
@@ -1592,69 +2075,228 @@
     glow(c,len/2,0,len,HOT,.53,r*2);
     c.restore(); slag(c,X,Y,r*3.32,k);
   }
-  function plasma(c,x,y,X,Y,r,t,k=1,ion=false) {
-    const d=hypot(X-x,Y-y), col=ion?VIOLET:HOT, band=ion?CYAN:GOLD;
+  function plasma(c,x,y,X,Y,r,t,k=1,ion=false,sheath=VIOLET,core=ICE) {
+    const d=hypot(X-x,Y-y), col=ion?sheath:HOT, band=ion?core:GOLD;
     if(d<.01 || k<.004) return;
-    local(c,x,y,atan2(Y-y,X-x));
-    r*=.94+.11*pulse(t*25);
-    const n=clamp(Math.ceil(d/2.5),52,100);
-    glow(c,d*.5,0,d*.81,col,k,r*3.94);
-    add(c,.36*k); line(c,0,0,d,0,col,r*2.72); c.restore();
+    const drive=pulse(t*25), surge=pulse(t*39);
+    const rings=d<r*18?5:d<r*48?6:7, twist=clamp(d/r,8,26);
+    r=min(r,d*.082)*(.94+.11*drive);
+    moltenPool(c,X,Y,r*(1.92+.29*surge),t,k*.87);
     add(c,k);
+    c.translate(x,y); c.rotate(atan2(Y-y,X-x));
+    const base=alpha(c), n=clamp(Math.ceil(d/2.5),Math.ceil(twist*2),100);
+    glow(c,d*.5,0,d*.81,col,.86,r*(4.2+drive));
+    c.globalAlpha=base*(.22+.12*surge);
+    line(c,0,0,d,0,col,r*(2.6+.42*drive));
+    c.globalAlpha=base*.81;
     line(c,0,0,d,0,col,r*1.6);
     line(c,0,0,d,0,band,r*.93);
+    c.globalAlpha=base;
     line(c,0,0,d,0,WHITE,r*.52);
     for(let s=-1;s<=1;s+=2) {
       c.beginPath(); c.moveTo(0,0);
-      for(let i=1;i<=n;i++) {
+      for(let i=1;i<n;i++) {
         const q=i/n, h=sin(PI*q)**.42;
-        c.lineTo(d*q,s*r*h*(1.57*sin(q*26-t*12)+.45*sin(q*57-t*17)));
+        c.lineTo(d*q,s*r*h*(1.57*sin(q*twist-t*12)+.45*sin(q*twist*2.2-t*17)));
       }
+      c.lineTo(d,0);
       c.strokeStyle=s===1?band:ICE; c.lineWidth=r*.16; c.stroke();
     }
-    c.restore(); c.restore();
-    flare(c,x,y,r*3.1,band,k);
-    flare(c,X,Y,r*4.95,col,k);
-    glow(c,X,Y,r*2.48,band,k);
-    sparks(c,X,Y,r*4.7,t,band,16,k);
-  }
-  function nova(c,x,y,h,r,t,k=1) {
-    for(let i=0;i<4;i++) {
-      const s=i<2?-1:1, d=i%2, a=(d?.24:.82)+.048*sin(t*2.61+i);
-      const u=x+s*h*a, v=y-h*(d?1:.72), col=d?VIOLET:GOLD;
-      laser(c,u,v,x,y,col,r*.48,k);
-      add(c,k*.36); line(c,u,v,x,y,d?BLUE:VIOLET,r*2); c.restore();
-      flare(c,u,v,r*1.68,col,k);
+    for(let j=0;j<rings;j++) {
+      const q=frac(t*1.63+j/rings), u=d*q, radius=r*(1.71+.62*q);
+      c.globalAlpha=base*min(1,8*q,8*(1-q));
+      glow(c,u,0,r*1.3,col,.46,radius*1.54);
+      shockRing(c,u,0,0,radius,col,r*.39,.27);
+      shockRing(c,u,0,0,radius,band,r*.15,.27);
     }
-    add(c,k*.8);
-    for(let j=0;j<12;j++) {
-      const a=t*.47+TAU*j/12, d=r*(2.89+2*pulse(t*13+j*7));
-      line(c,x,y,x+cos(a)*d,y+sin(a)*d,j%2?GOLD:VIOLET,r*.14);
+
+    // Filaments spiral into the aperture through two counter-rotating collars.
+    local(c,0,0,0,.58,1);
+    for(let j=0;j<8;j++) {
+      const q=frac(t*2.26+j*.618), a=j*2.4+t*1.72-q*.82, len=r*(6.4-5.9*q);
+      c.globalAlpha=base*sin(PI*q);
+      c.beginPath(); c.moveTo(len*cos(a),len*sin(a));
+      c.quadraticCurveTo(len*.72*cos(a-.57),len*.72*sin(a-.57),0,0);
+      c.strokeStyle=j%2?band:col; c.lineWidth=r*(.09+.14*q); c.stroke();
+    }
+    for(let j=0;j<2;j++) {
+      const radius=r*(2.27+1.12*j+.21*drive), a=t*(j?-4.2:5.7);
+      c.globalAlpha=base*.74;
+      ring(c,0,0,radius,col,r*.24);
+      c.globalAlpha=base;
+      for(let i=0;i<2;i++) {
+        const start=a+i*PI;
+        ring(c,0,0,radius,band,r*.21,start,start+1.24);
+      }
     }
     c.restore();
-    flare(c,x,y,6.18*r,VIOLET,k); flare(c,x,y,3.48*r,GOLD,k,t*.38);
-    wave(c,x,y,r*(1+4.1*frac(t*1.14)),k*(1-frac(t*1.14)),t,true,VIOLET,r*.17);
-    sparks(c,x,y,5*r,t,GOLD,18,k);
+    c.globalAlpha=base;
+    pressureCone(c,r*(1.19+.23*drive),col);
+    glow(c,0,0,r*4.8,col,.82);
+    flare(c,0,0,r*3.1,band,1,PI*.5);
+
+    for(let j=0;j<3;j++) {
+      const q=frac(t*1.83+j/3);
+      c.globalAlpha=base*(1-q);
+      shockRing(c,d,0,0,r*(1.67+5.77*q),j===1?band:col,r*(.28-.17*q),.62);
+    }
+    c.globalAlpha=base;
+    flare(c,d,0,r*(4.95+surge),col,1,PI*.5);
+    glow(c,d,0,r*2.48,band);
+    dot(c,d,0,r*(.64+.23*drive),WHITE);
+    impactSpray(c,d,0,PI,r*8.6,t,ion?col:band,18,true);
+    c.restore();
   }
-  function rod(c,x,y,h,q,r,t,k,ground) {
-    const impact=clamp((q-.67)/.33);
+  const molten=detail(2,2,() => {
+    disc(0,0,.97,rad(0,0,.98,'#fffcc5','#ffda51','#fb6321','#821e0bb2','#39100400'));
+    radial(24,() => {
+      const d=.52+rnd()*.29;
+      poly([.25,0,d,-.15,d+.17,.06,d,.09],rnd()<.5?'#81221480':'#5b180baf');
+      wire([.21,0,d-.11,-.07,d+.11,.04],rnd()<.37?GOLD:HOT,.029);
+    });
+  },91);
+  function moltenPool(c,x,y,r,t,k) {
+    slag(c,x,y,r*1.37,k);
+    blit(c,molten,x,y,0,r,r*.74,k);
+    add(c,k);
+    for(let j=0;j<7;j++) {
+      const a=j*2.39, q=frac(t*1.56+j*.618);
+      const d=(.37+.33*pulse(j*28))*r, u=x+cos(a)*d, v=y+sin(a)*d*.69;
+      ring(c,u,v,r*(.033+.14*q)*(1-q),j%3?GOLD:WHITE,r*.052*(1-q)+.01);
+      if(j%2) dot(c,u,v-sin(PI*q)*r*.48,r*.054*(1-q),AMBER);
+    }
+    c.restore();
+  }
+  const prismColors=[VIOLET,GOLD,BLUE,PINK];
+  function nova(c,x,y,h,r,t,k=1,sources=NONE,progress=.68) {
+    if(k<.004 || r<=0) return;
+    const p=unit(progress), energy=.41+.59*p, width=r*(.52+.65*p);
+    moltenPool(c,x,y,width*(2.18+.34*pulse(t*31)),t,k*energy);
+    add(c,k*energy);
+    const base=alpha(c);
+    for(let j=0;j<4;j++) {
+      const b=sources[j], side=j<2?-1:1, outer=j%2===0;
+      const u=num(b?.x,x+side*h*((outer?.72:.23)+.05*sin(t*2+j)));
+      const v=num(b?.y,y-h*(outer?.74:1)), dx=x-u, dy=y-v, d=hypot(dx,dy);
+      const col=prismColors[j], phase=j*PI/2+t*4.29;
+      if(d>.01) {
+        // The spiral is pinned to both the live sky point and the prism.
+        const bend=min(d*.11,width*4.2);
+        local(c,u,v,atan2(dy,dx));
+        c.beginPath(); c.moveTo(0,0);
+        for(let i=1;i<28;i++) {
+          const q=i/28;
+          c.lineTo(d*q,bend*sin(q*PI)*sin(phase+q*7.8));
+        }
+        c.lineTo(d,0);
+        c.globalAlpha=base*.21; c.strokeStyle=col; c.lineWidth=width*2.76; c.stroke();
+        c.globalAlpha=base*.84; c.lineWidth=width; c.stroke();
+        c.globalAlpha=base; c.strokeStyle=WHITE; c.lineWidth=width*.36; c.stroke();
+        // Differentiate the spiral so each compression ring faces along its tangent.
+        for(let i=0;i<3;i++) {
+          const q=frac(t*1.91+i/3+j*.25), a=phase+q*7.8, envelope=sin(PI*q);
+          const offset=bend*envelope*sin(a);
+          const tilt=atan2(bend*(PI*cos(PI*q)*sin(a)+7.8*envelope*cos(a)),d);
+          const size=min(width,d*.11)*(1.72-.59*q);
+          c.globalAlpha=base*min(1,7*q,7*(1-q));
+          glow(c,d*q,offset,size*1.81,col,.79,size*1.37,tilt);
+          shockRing(c,d*q,offset,tilt,size,col,size*.29);
+          shockRing(c,d*q,offset,tilt,size,WHITE,size*.097);
+        }
+        c.restore();
+      }
+      for(let i=0;i<2;i++) {
+        const q=frac(t*1.87+j*.25+i*.5);
+        c.globalAlpha=base*sin(PI*q);
+        ring(c,u,v,width*(.61+(1-q)*(2.82-p)),i?ICE:col,width*.16);
+      }
+      c.globalAlpha=base;
+      glow(c,u,v,width*(3.87-p),col,.84);
+      flare(c,u,v,width*2.52,col,.94,phase);
+    }
+
+    // The last focus ring contracts as the ground fronts travel out through it.
+    local(c,x,y,0,1,.69);
+    ring(c,0,0,r*(1.42+7.68*(1-p)),VIOLET,r*.19);
+    for(let i=0;i<3;i++) {
+      const q=frac(t*1.24+i/3), radius=width*(1.63+7.42*q);
+      c.globalAlpha=base*(1-q)*.51;
+      ring(c,0,0,radius,ICE,width*.34);
+      c.globalAlpha=base*(1-q);
+      for(let j=0;j<4;j++) {
+        const a=t*1.43+j*PI/2+i*.74;
+        ring(c,0,0,radius,prismColors[j],width*.21,a,a+1.49);
+      }
+    }
+    c.restore();
+    for(let j=0;j<7;j++) {
+      const a=j*TAU/7+t*.23, b=a+.24*sin(j*4.2+t*3);
+      const len=width*(6.45+2.62*pulse(t*5.3+j*7));
+      bolt(c,x+width*cos(a),y+width*.69*sin(a),x+cos(b)*len,y+sin(b)*len*.69,
+        t+j,prismColors[j%4],width*.14,.78);
+    }
+    flare(c,x,y,5.42*width,VIOLET);
+    flare(c,x,y,3.48*width,GOLD,1,t*.38);
+    dot(c,x,y,width*(.78+.24*pulse(t*43)),WHITE);
+    impactSpray(c,x,y,-PI*.5,width*9.71,t,GOLD,22,true);
+    c.restore();
+  }
+  const reentry=detail(28,9,() => {
+    // +X is the direction of travel. The tip is at (12,0).
+    poly([-13.74,-1.36,8,-2.32,12,0,8,2.32,-13.74,1.36],
+      grad(-13.74,0,12,0,'#7d21ff00','#bb64ff7e','#ff953aeb','#ffed90'));
+    for(let j=0;j<6;j++) {
+      const x=6.13-j*3.18, w=1.21-.12*j;
+      poly([x,0,x-1.51,-w,x-3.19,0,x-1.51,w],
+        grad(x-3.17,0,x,0,'#ffd6ac45','#fcfdffeb','#ffa2479c'));
+    }
+    sides(() => {
+      poly([12.62,0,11.28,1.72,5.33,4.31,8,1.41],
+        grad(12,0,6,3.42,WHITE,'#ffd071df','#ff5a2400'));
+      wire([12.53,0,11.33,1.64,7.17,3.49],'#ffcf8cdb',.29);
+    });
+    tube(5.54,0,4.46,.69,SILVER);
+    poly([5.54,-.27,10.16,-.77,12.41,0,10.16,.77,5.54,.27],WHITE);
+  },15);
+  function rod(c,x,y,h,q,r,t,k,ground,hit,radius=6.8*r) {
+    // Live progress saturates at one on contact. Alpha then times the splash.
+    const timed=hit===undefined, struck=timed?q>=.67:!!hit;
+    const fall=timed?unit(q/.67):q, impact=timed?unit((q-.67)/.33):1-k;
     if(ground) {
-      if(q>=.67) {
-        slag(c,x,y,3.5*r,k);
-        wave(c,x,y,(1+impact*6.4)*r,(1-impact)*k,t,false,GOLD,r*.25);
+      if(struck) {
+        moltenPool(c,x,y,radius*.54,t,k);
+        wave(c,x,y,radius*(.21+sqrt(impact)*1.13),k*(1-impact*.54),t,false,GOLD,r*.39);
+      } else {
+        const d=radius*(1-.83*fall), w=max(.23,r*.28);
+        ring(c,x,y,d,INK,w*2.87);
+        add(c,k);
+        ring(c,x,y,d,VIOLET,w*1.4);
+        ring(c,x,y,d*.89,AMBER,w*.61);
+        for(let j=0;j<4;j++) {
+          const a=j*PI/2;
+          ring(c,x,y,d,ICE,w*1.71,a-.24,a+.24);
+          line(c,x+d*.69*cos(a),y+d*.69*sin(a),x+d*1.24*cos(a),y+d*1.24*sin(a),GOLD,w);
+        }
+        dot(c,x,y,w*1.56,WHITE);
+        c.restore();
       }
       return;
     }
-    if(q<.67) {
-      const v=y-h*(1-q/.67), u=x+(y-v)*.23, len=h*.29;
-      laser(c,u+len*.23,v-len,u,v,GOLD,r*.44,k);
-      laser(c,u+len*.08,v-len*.35,u,v,ICE,r*.72,k);
+    if(!struck) {
+      const altitude=h*(1-fall), u=x+altitude*.17, v=y-altitude, a=atan2(1,-.17);
+      const size=min(r,h*.032);
+      local(c,u,v,a);
+      glow(c,-size*7,0,14*size,HOT,k*.56,4.1*size);
       add(c,k);
-      line(c,u,v,u-r*1.35,v-r*4.76,AMBER,r*.28);
-      line(c,u,v,u+r*3.06,v-r*4,AMBER,r*.28);
+      blit(c,reentry,-12*size,0,0,size);
       c.restore();
-      flare(c,u,v,r*3.67,HOT,k);
-    } else blast(c,x,y,r*4.4,impact,t,k);
+      flare(c,0,0,size*3.19,GOLD,k,PI/2);
+      c.restore();
+    } else {
+      blast(c,x,y,radius*.54,impact,t,k);
+      glow(c,x,y,radius*.68,HOT,k*.8,radius*.42);
+      sparks(c,x,y,radius*1.29,t,GOLD,14,k);
+    }
   }
   function missile(c,x,y,a,len,q,t,k,col=HOT,bend=1) {
     const end=clamp(q);
@@ -1722,37 +2364,61 @@
 
   function nanites(c,x,y,X,Y,t,k) {
     const dx=X-x, dy=Y-y, d=hypot(dx,dy);
-    if(d<.1) return;
+    if(d<.1 || k<.003) return;
     local(c,x,y,atan2(dy,dx));
-    const n=clamp(Math.ceil(d*.36),12,32);
+    const n=clamp(Math.ceil(d*.55),22,58), twist=clamp(d*.23,10,29), width=min(d*.096,4.36);
+    const count=clamp(Math.ceil(d*.18),8,24);
     add(c,k);
+    const base=alpha(c);
     for(let j=0;j<2;j++) {
-      const col=j?GOLD:MINT;
+      const col=j?GOLD:MINT, phase=PI*j-t*5.83;
       c.beginPath(); c.moveTo(0,0);
       for(let i=1;i<=n;i++) {
         const q=i/n;
-        c.lineTo(q*d,sin(q*15-t*6+PI*j)*sin(q*PI)*4);
+        c.lineTo(q*d,sin(q*twist+phase)*sin(q*PI)*width);
       }
-      c.strokeStyle=col; c.lineWidth=.25; c.stroke();
-      for(let i=0;i<10;i++) {
-        const q=frac(i*.1+t*.58+j*.035);
-        dot(c,q*d,sin(q*15-t*6+PI*j)*sin(q*PI)*4,.35+.29*pulse(q*13),col);
+      c.globalAlpha=base*.19; c.strokeStyle=j?AMBER:GREEN; c.lineWidth=1.39; c.stroke();
+      c.globalAlpha=base*.73; c.strokeStyle=col; c.lineWidth=.31; c.stroke();
+      for(let i=0;i<count;i++) {
+        const q=frac(i/count+t*.54+j*.029), a=q*twist+phase, v=sin(a)*sin(q*PI)*width;
+        const depth=.34+.66*pulse(a+PI*.5);
+        c.globalAlpha=base*depth;
+        dot(c,q*d,v,.31+.38*depth,col);
+        if(i%3===0) dot(c,q*d-.54,v+1.12*sin(q*34+j)*sin(q*PI),.23,ICE);
       }
     }
     c.restore(); c.restore();
-    glow(c,X,Y,7,GREEN,k);
+    glow(c,x,y,3.6,MINT,k*.68);
+    flare(c,X,Y,4.3+2.61*pulse(t*6.7),GREEN,k);
+    add(c,k*(1-frac(t*1.48)));
+    ring(c,X,Y,1.23+frac(t*1.48)*4.67,MINT,.42);
+    c.restore();
   }
-  const formation = Array.from({length:60},() => ({x:0,y:0,ang:0,kind:'',fire:0}));
+  function relay(c,x,y,X,Y,t,col,w,k) {
+    const dx=X-x, dy=Y-y, bend=.067*sin(floor(t*17)*2.41);
+    const u=x+dx*.57-dy*bend, v=y+dy*.57+dx*bend;
+    bolt(c,x,y,u,v,t,col,w,k);
+    bolt(c,u,v,X,Y,t+.26,col,w,k);
+    if(dx*dx+dy*dy>50) {
+      const dir=sin(t*13)>0?.17:-.17;
+      bolt(c,u,v,u+dx*.19-dy*dir,v+dy*.19+dx*dir,t+.72,col,w*.62,k*.71);
+    }
+  }
+  const formation=Array.from({length:60},() => ({x:0,y:0,ang:0,bank:0,kind:'',fire:0,alpha:1}));
   function orbit(f,count,air) {
-    const {t,hot,fire,preview}=f;
+    const {t,hot,fire,preview,m}=f;
     for(let i=0;i<count;i++) {
       const d=formation[i], j=i%3, dir=j===1?-1:1;
-      const a=i*2.39996+dir*t*(air?1.51:.61+.29*j+.63*hot+.52*fire);
-      const r=air ? 36.4+5.7*sin(i+t*3) :
-        26.9+j*(preview?2.17:5.68)+(2+4*fire)*sin(i*1.7+t*2.21);
-      d.x=cos(a)*r; d.y=sin(a)*r*(air?.78:.94)+1.72*sin(t*3.31+i);
-      d.ang=a+dir*PI/2; d.kind=!air && hot && i%4===0 ? 'arc' : '';
-      d.fire=air?beat(t*3+i*.31,.38):0;
+      const a=i*2.39996+dir*t*(air?1.51:.61+.29*j)+.17*fire*sin(2*t+i);
+      const r=air?36.4+4.51*sin(i+t*3):
+        26.9+j*(preview?2.71:5.68)+(2+2.6*fire)*sin(i*1.7+t*2.21);
+      d.x=cos(a)*r; d.y=sin(a)*r*(air?.82:.94)+1.72*sin(t*3.31+i);
+      d.ang=a+dir*PI/2+.18*sin(t*3+i);
+      d.bank=dir*(.42+.34*sin(t*2.71+i));
+      d.kind=!air && m>=2 && i%5===0?'arc':'';
+      d.fire=fire*beat(t*2.74+i*.31,.23);
+      d.alpha=preview?(air?unit(3*fire-i):i<5+2*m?1:unit(2*fire-(i%3)*.49)):1;
+      if(!preview && hot) d.fire=beat(t*2.74+i*.31,.19);
     }
     swarm(f,formation,count,air,true);
   }
@@ -1765,17 +2431,18 @@
       let links=0;
       for(let i=0;i<count-1 && links<16;i++) {
         const d=drones[i];
-        if(!liveDrone(d)) continue;
+        if(!liveDrone(d) || d.alpha===0) continue;
         let best=hot?52*52:38*38, near=null;
         for(let j=i+1;j<count;j++) {
           const b=drones[j];
-          if(!liveDrone(b)) continue;
+          if(!liveDrone(b) || b.alpha===0) continue;
           const dx=num(b.x)-num(d.x), dy=num(b.y)-num(d.y), dist=dx*dx+dy*dy;
           if(dist>0 && dist<best) { best=dist; near=b; }
         }
         if(near) {
-          bolt(c,num(d.x),num(d.y),num(near.x),num(near.y),t+i,i%2?CYAN:MINT,
-            .26+.13*hot,.32+.29*pulse(t*19+i)+hot*.3);
+          const k=min(unit(d.alpha,1),unit(near.alpha,1));
+          relay(c,num(d.x),num(d.y),num(near.x),num(near.y),t+i,i%2?CYAN:MINT,
+            .23+.12*hot,k*(.24+.29*pulse(t*19+i)+hot*.25));
           links++;
         }
       }
@@ -1784,83 +2451,108 @@
       const d=drones[i];
       if(!liveDrone(d)) continue;
       const x=num(d.x), y=num(d.y), a=num(d.ang,num(d.a,atan2(num(d.vy),num(d.vx))));
-      const kamikaze=d.kamikaze || d.kind==='arc', col=kamikaze?PINK:CYAN;
-      const scale=automatic && f.preview ? air?.78:.75 : 1;
-      const k=unit(d.alpha,1), len=air?7.3:kamikaze?5.36:3.84;
-      local(c,x,y,a,scale);
+      const kamikaze=d.kamikaze || d.kind==='arc' || d.kind==='kamikaze' || d.kind==='arcDrone';
+      const col=air?CYAN:kamikaze?PINK:i%2?MINT:CYAN;
+      const scale=automatic && f.preview?(air?.73:.69):1;
+      const k=unit(d.alpha,1), len=air?6.96:kamikaze?5.36:3.84;
+      if(!k) continue;
+      const bank=clamp(num(d.bank),-.8,.8);
+      local(c,x,y,a,scale,scale*(1-abs(bank)*.34));
       c.globalAlpha=alpha(c)*k;
-      if(air) exhaust(c,-3.21,0,PI,len+sin(t*38+i),2.56,.93);
-      else {
-        add(c,.64);
-        line(c,-1.19,0,-len,0,col,.51);
-        line(c,-1,0,-len*.77,0,ICE,.19);
-        c.restore();
+      const tip=air?4.71:2.77, tail=air?-3.52:-2.43;
+      add(c,.64);
+      for(let s=-1;s<=1;s+=2) {
+        const v=s*tip, drift=bank*len*.29;
+        line(c,tail,v,tail-len,v+drift,col,.29);
+        line(c,tail,v,tail-len*.46,v+drift*.46,ICE,.14);
       }
+      if(!air) {
+        line(c,-1.93,0,-len-1.36,0,col,.72);
+        line(c,-1.97,0,-len*.92,0,kamikaze?GOLD:ICE,.32);
+      }
+      c.restore();
+      if(air) for(let s=-1;s<=1;s+=2)
+        exhaust(c,-4.06,s*1.06,PI,len+sin(t*38+i+s*.28),1.46,.94);
       blit(c,air?interceptor:kamikaze?arcDrone:striker);
       const shoot=max(d.firing?1:0,unit(d.fire),unit(d.flash,num(d.fl)));
-      if(shoot>0 && !(finite(d.targetX) && finite(d.targetY))) laser(c,3,0,10+5*shoot,0,GOLD,.33,shoot);
+      const aimed=finite(d.targetX) && finite(d.targetY);
+      if(shoot>0 && !aimed) laser(c,air?4.85:3,0,10+4*shoot,0,col,.32,shoot);
       c.restore();
-      if(shoot>0 && finite(d.targetX) && finite(d.targetY))
-        laser(c,x,y,num(d.targetX),num(d.targetY),col,.34,shoot);
+      if(shoot>0 && aimed) {
+        const nose=scale*(air?4.85:3);
+        laser(c,x+cos(a)*nose,y+sin(a)*nose,num(d.targetX),num(d.targetY),col,.34,shoot*k);
+      }
     }
   }
 
-  // Orbital fire control. The reticle stays on the surface. A passing point of
-  // specular light and a diffuse track are the only signs of the bus overhead.
-  function reticle(c,x,y,r,m,t,k) {
+  // Orbital fire control stays in ground coordinates. Keep the compass fixed
+  // as the gimbals slew so lock contraction can be read against the ticks.
+  const transit=detail(17,14,() => {
+    sides(() => {
+      tube(-1,0,2,.63,IRON);
+      panel(-2.49,2.07,5.03,4.5,'#203361',.19,.12);
+      for(let j=1;j<4;j++) box(-2.49+j*1.26,2.14,.12,4.27,IRON);
+      box(-2.32,4.18,4.7,.17,STEEL);
+    });
+    bevel(mirror([-7.81,1,-3.34,2.31,3.19,2.14,7.85,.65]),BLACK,.16);
+    eye(2,0,1.11,GOLD);
+  });
+  function reticle(c,x,y,r,m,t,k,lockK) {
+    if(k<.003) return;
     local(c,x,y,0,r/22);
-    add(c,k);
-    const base=alpha(c);
-    for(let j=0;j<m;j++) {
-      const a=t*(j===1?-.69:.44)+j*.84, d=21.7-j*4.1;
-      local(c,0,0,a);
-      ring(c,0,0,d,VIOLET,.34);
-      for(let i=0;i<4;i++) {
-        const b=i*PI/2;
-        ring(c,0,0,d+.57,i%2?GOLD:VIOLET,.76,b+.09,b+.94);
-        ring(c,0,0,d-.61,ICE,.24,b+.57,b+1.38);
-      }
+    const eased=lockK*lockK*(3-2*lockK), span=23.2-11.78*eased;
+    const fix=unit((lockK-.85)/.15), ticks=m===1?24:m===2?40:60;
+    c.globalAlpha=alpha(c)*k;
+    ring(c,0,0,21.64,'#100826bb',1.42);
+    for(let j=0;j<4;j++) {
+      local(c,0,0,j*PI/2);
+      line(c,span,span-5.04,span,span,INK,1.86);
+      line(c,span,span,span-5.04,span,INK,1.86);
       c.restore();
     }
-    for(let i=0;i<48;i++) {
-      const a=i*TAU/48-t*.18, d=22.52+(i%4?.93:2.34);
-      line(c,cos(a)*22.43,sin(a)*22.43,cos(a)*d,sin(a)*d,i%4?VIOLET:GOLD,i%4?.28:.53);
+    add(c,.91);
+    ring(c,0,0,21.64,VIOLET,.48);
+    for(let j=0;j<ticks;j++) {
+      const a=j*TAU/ticks, major=j%(ticks/4)===0, d=major?25.28:j%2?22.93:23.74;
+      line(c,cos(a)*21.94,sin(a)*21.94,cos(a)*d,sin(a)*d,major?ICE:VIOLET,major?.74:.32);
     }
-    for(let i=0;i<4;i++) {
-      local(c,0,0,i*PI/2);
-      const u=18.63+1.1*sin(t*3);
-      line(c,u,-3.54,u,3.54,WHITE,.57);
-      line(c,u,-3.54,u-2.57,-3.54,GOLD,.64); line(c,u,3.54,u-2.57,3.54,GOLD,.64);
-      line(c,3.24,0,15.74,0,VIOLET,.43); line(c,21,0,28,0,GOLD,.48);
+    for(let j=0;j<4;j++) {
+      local(c,0,0,j*PI/2);
+      const a=t*.47;
+      ring(c,0,0,20.14,j%2?VIOLET:GOLD,.68,a,a+.76);
+      line(c,span,span-5.04,span,span,WHITE,.71+.37*fix);
+      line(c,span,span,span-5.04,span,WHITE,.71+.37*fix);
+      line(c,span,span,span-2.6,span-2.6,fix>.8?ICE:GOLD,.52);
+      line(c,3.61,0,8.44,0,ICE,.36);
+      line(c,16.32,0,20.39,0,GOLD,.6);
       if(m>=2) {
-        line(c,6,1.55,11,1.55,CYAN,.27);
-        line(c,6,-1.55,11,-1.55,CYAN,.27);
+        ring(c,0,0,15.41,VIOLET,.34,-.3-t*.26,.28-t*.26);
+        for(let n=0;n<4;n++) line(c,10.34+n*1.31,-.62,10.34+n*1.31,.62,CYAN,.25);
       }
       if(m===3) {
-        for(let j=0;j<3;j++) {
-          line(c,3.18+j*2.74,3.31,3.18+j*2.74,9.72,GOLD,.18);
-          line(c,3.31,3.18+j*2.74,9.72,3.18+j*2.74,VIOLET,.27);
-        }
-        flare(c,10,10,3.2,VIOLET,.6);
+        ring(c,0,0,17.36,ICE,.26,.52,.97);
+        line(c,span-1.67,span-4.7,span-1.67,span-3.09,GOLD,.5);
+        line(c,span-4.7,span-1.67,span-3.09,span-1.67,GOLD,.5);
+        glow(c,span,span,2.1+fix*1.52,VIOLET,.67);
       }
       c.restore();
     }
-    c.globalAlpha=base*.74;
-    const v=sin(t*2.2)*10;
-    line(c,-13,v,13,v,ICE,.26);
-    if(m>1) line(c,-v,-13,-v,13,CYAN,.31);
-    ring(c,0,0,3.22+.68*sin(4*t),GOLD,.45);
-    dot(c,0,0,.92,WHITE);
+    const v=sin(t*2.26)*(13-5*eased), w=sqrt(196-v*v);
+    line(c,-w,v,w,v,ICE,.25);
+    if(m>1) line(c,-v,-w,-v,w,CYAN,.21);
+    ring(c,0,0,2.14+2.97*(1-eased),GOLD,.43);
+    dot(c,0,0,.63+.37*fix,WHITE);
     c.restore();
-    glow(c,0,0,9,VIOLET,.64*k);
+    glow(c,0,0,6.7,VIOLET,.46+.28*fix);
     c.restore();
   }
   function flyover(c,x,y,t) {
-    const q=frac(t*.083+.33), k=sin(q*PI)**3, u=x+(q-.5)*242, v=y-64+q*24;
-    blit(c,crater,u+14,v+26,.13,16,4,.16*k);
-    flare(c,u,v,8.46,VIOLET,k,.21);
-    flare(c,u,v,3.54,GOLD,k,1.78);
-    add(c,.35*k); line(c,u-28,v-2.8,u,v,VIOLET,.28); c.restore();
+    const q=frac(t*.083+.33), k=sin(q*PI)**2, u=x+(q-.5)*312, v=y-76+q*43;
+    const spec=k*(.11+.89*pulse(q*TAU*2+1.46)**12);
+    blit(c,transit,u,v,.137,.78,.78,k*.81);
+    glow(c,u-11,v-1.52,18,BLUE,k*.29,1.42,.137);
+    flare(c,u+1,v,10.46,VIOLET,spec,.137);
+    flare(c,u+1,v,4.52,GOLD,spec,1.71);
   }
 
   // ── World-space events. Arrays are owned by the simulation and never mutated.
@@ -1923,16 +2615,18 @@
       }
       case 'rod':
         rod(c,num(e.x2,num(e.targetX,x)),num(e.y2,num(e.targetY,y)),
-          max(.1,num(e.len,num(e.height,218))),q,max(.1,num(e.w,3)),t,k,ground);
+          max(.1,num(e.len,num(e.height,440))),q,max(.1,num(e.w,3)),t,k,ground,e.hit,
+          clamp(num(e.rad,num(e.r,27)),.1,350));
         return;
       case 'ion': case 'nova': case 'beam': {
         if(kind!=='beam' || orbital || e.nova || e.ion) {
-          const u=num(e.x2,num(e.targetX,x)), v=num(e.y2,num(e.targetY,y));
-          const h=max(.1,num(e.len,num(e.height,264))), novaMode=kind==='nova' || e.nova;
-          const width=max(.1,num(e.w,novaMode?5.2:3.84));
-          if(ground) slag(c,u,v,width*4.05,k);
-          else if(novaMode) nova(c,u,v,h,width,t,k);
-          else plasma(c,finite(e.x2)?x:u+h*.16,finite(e.y2)?y:v-h,u,v,width,t,k,true);
+          const u=num(e.tx,num(e.x2,num(e.targetX,x))), v=num(e.ty,num(e.y2,num(e.targetY,y)));
+          const h=max(.1,num(e.len,num(e.height,460))), novaMode=kind==='nova' || e.nova;
+          const width=clamp(num(e.w,novaMode?5.2:6.4),.1,120);
+          const core=typeof e.core==='string' && e.core.length<=48?e.core:ICE;
+          if(ground) moltenPool(c,u,v,novaMode?width*(1.98+2.36*unit(e.p,.68)):width*1.96,t,k);
+          else if(novaMode) nova(c,u,v,h,width,t,k,list(e.beams),unit(e.p,.68));
+          else plasma(c,finite(e.x2)?x:u+h*.078,finite(e.y2)?y:v-h,u,v,width*.63,t,k,true,col||VIOLET,core);
         } else if(i===0) {
           siegeEndpoint(f,e);
           const width=max(.1,num(e.w,4.37));
@@ -1957,15 +2651,22 @@
       case 'slash': slash(c,x,y,a+(q-.5)*1.86,max(.1,num(e.r,26)),t,k); break;
       case 'chain': case 'bolt': case 'lightning': {
         const points=list(e.pts);
-        if(points.length<2) bolt(c,x,y,X,Y,t,col||CYAN,w,k);
+        if(points.length<2) {
+          if(i===5) relay(c,x,y,X,Y,t,col||MINT,w,k);
+          else bolt(c,x,y,X,Y,t,col||CYAN,w,k);
+        }
         else for(let j=1;j<points.length;j++) {
           const p=points[j-1], b=points[j];
-          if(p && b) bolt(c,num(p.x),num(p.y),num(b.x),num(b.y),t+j,col||CYAN,w,k);
+          if(p && b) {
+            if(i===5) relay(c,num(p.x),num(p.y),num(b.x),num(b.y),t+j,col||CYAN,w,k);
+            else bolt(c,num(p.x),num(p.y),num(b.x),num(b.y),t+j,col||CYAN,w,k);
+          }
         }
         break;
       }
       case 'nanite':
-        nanites(c,finite(e.x2)?x:f.cx,finite(e.y2)?y:f.cy,
+        if(paired) nanites(c,x,y,X,Y,t,k);
+        else nanites(c,finite(e.x2)?x:f.cx,finite(e.y2)?y:f.cy,
           tgt(e.x2,e.targetX,e.x),tgt(e.y2,e.targetY,e.y),t,k);
         break;
       case 'smoke': blit(c,smoke,x,y,a+t*.12,r,r,k*.82); break;
@@ -1982,6 +2683,7 @@
       }
     }
     if(sw.ionBeam) effect(f,sw.ionBeam,'ion',ground);
+    if(f.i===3 && sw.novaBeams) effect(f,sw.novaBeams,'nova',ground);
     if(f.i===0 && sw.sweepBeam) {
       siegeEndpoint(f,sw.sweepBeam);
       if(ground) trench(f.c,f.mx,f.my,f.bx,f.by,5.2);
@@ -2038,9 +2740,9 @@
     }
     if(!f.drones.length) {
       if(i===5) {
-        const count=f.preview?(f.fire>0?4+8*m:6+m*2):m===1?8:m===2?21:hot?60:30;
+        const count=f.preview?6+5*m:m===1?8:m===2?21:hot?60:30;
         orbit(f,count,false);
-      } else if(i===1 && (hot || f.fire>0)) orbit(f,hot?5:3,true);
+      } else if(i===1 && (hot || f.fire>0) && (!f.preview || m>=2)) orbit(f,f.preview?3:hot?5:3,true);
     } else if(!f.world && (i===1 || i===5)) {
       swarm(f,f.drones,min(60,f.drones.length),i===1,false);
     }
@@ -2070,7 +2772,7 @@
     f.gx=f.x-cos(a)*d; f.gy=f.y-sin(a)*d;
     f.cx=f.gx; f.cy=f.gy-f.lift;
     f.scale=worldScale[i]*(i===5?.12+.88*enter:i===1?1+.24*q:1+.1*q);
-    f.rotation=a+(i===5?q*q*PI*1.69:0);
+    f.rotation=a;
     if(i===0) {
       f.mx=f.cx+f.scale*(f.muzzleX*cos(a)-f.muzzleY*sin(a));
       f.my=f.cy+f.scale*(f.muzzleX*sin(a)+f.muzzleY*cos(a));
@@ -2125,10 +2827,10 @@
     const {c,t,m,tx,ty}=f, many=list(sw.reticle), ws=worldScale[3];
     flyover(c,tx,ty,t);
     if(!many.length) {
-      reticle(c,tx,ty,clamp(num(sw.reticle?.r,(21+2*m)*ws),1,250),m,t,unit(sw.reticle?.alpha,1));
+      reticle(c,tx,ty,clamp(num(sw.reticle?.r,(21+2*m)*ws),1,250),m,t,unit(sw.reticle?.alpha,1),f.lockK);
     } else for(let j=0;j<many.length;j++) {
       const r=many[j];
-      if(r) reticle(c,num(r.x,tx),num(r.y,ty),clamp(num(r.r,(21+2*m)*ws),1,250),m,t,unit(r.alpha,1));
+      if(r) reticle(c,num(r.x,tx),num(r.y,ty),clamp(num(r.r,(21+2*m)*ws),1,250),m,t,unit(r.alpha,1),unit(sw.lockK,unit(r.lockK,f.lockK)));
     }
   }
   function drawWorldFX(c,sw,isNight) {
@@ -2139,21 +2841,24 @@
     position(f,sw);
     const beams=list(sw.beams), fx=list(sw.fx);
     f.hasIon=!!sw.ionBeam || beams.length>0 || hasKind(fx,'beam','ion');
-    f.hasNova=hasKind(beams,'nova') || hasKind(fx,'nova');
+    f.hasNova=!!sw.novaBeams || hasKind(beams,'nova') || hasKind(fx,'nova');
     f.autoBeam=!sw.sweepBeam && !beams.length && !hasKind(fx,'beam');
     f.autoBomb=!list(sw.bombs).length && !hasKind(fx,'thermobaric');
     f.autoSlash=!list(sw.slashes).length && !hasKind(fx,'slash');
     f.autoWeb=!list(sw.chains).length && !list(sw.arcs).length && !hasKind(fx,'chain','lightning');
     c.save();
     events(f,sw,true);
-    if(i===3) worldReticle(f,sw);
-    else {
+    if(i===3) {
+      worldReticle(f,sw);
+      if (sw.layer && sw.stats && !sw._modelsDrewOrbital && Object.isExtensible(sw)) sw._modelsDrewOrbital = true;
+    } else {
       arrival(f);
       if(i===0 && f.hot && f.autoBeam) {
         local(c,f.cx,f.cy,f.rotation,f.scale); siege(f,true); c.restore();
       }
       const d=height[i]*worldScale[i]+f.lift, scale=shadowScale[i]*f.scale/(1+min(d,170)*.0031);
-      shadowPass(f,f.gx+d*.49,f.gy+d*.66,f.rotation,scale,scale,
+      const drift=i===1?f.bank*5.2:0;
+      shadowPass(f,f.gx+d*.49-drift*sin(f.rotation),f.gy+d*.66+drift*cos(f.rotation),f.rotation,scale,scale,
         (.46-.13*f.night)*(.34+.66*f.enter)/(1+.012*f.lift));
       if(i===4 && f.shield>.01) {
         glow(c,f.gx,f.gy,32*f.scale,BLUE,f.shield*.39,24*f.scale);

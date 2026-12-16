@@ -91,10 +91,12 @@
   const wreckTrails = pool(192, { x1:0, y1:0, x2:0, y2:0, w:0, heat:0, kind:'wreck' });
   const wash = pool(48, { x:0, y:0, r:0, maxR:0, phase:0, water:false, intensity:0, kind:'', layer:GROUND });
   const puffFields = { x:0, y:0, vx:0, vy:0, r:0, size:0, angle:0, spin:0, kind:'', air:false,
-    z:0, vz:0, bounces:0, owner:0, layer:UNIT, rim:false, gravity:0 };
+    z:0, vz:0, bounces:0, owner:0, layer:UNIT, rim:false, gravity:0, energyLife:0 };
   const vents = pool(64, puffFields), bursts = pool(224, puffFields);
   const falls = pool(24, { x:0, y:0, x0:0, y0:0, a:0, dir:0, spin:0, angle:0, r:0, lift:0, hit:false });
-  const buffers = [tracks, trails, wreckTrails, wash, vents, bursts, falls];
+  const energyImpacts = pool(48, { x:0, y:0, r:0, normal:0, seed:0, delay:0, electric:false, hot:'' });
+  const buffers = [tracks, trails, wreckTrails, wash, vents, bursts, falls, energyImpacts];
+  let energySparks = 0, energyLights = 0, energyLightLimit = 0, prelit = false, nativeBoltStart = -1;
 
   function reserve(b, life, alpha, color) {
     let i = b.count;
@@ -135,9 +137,17 @@
           scatter(f.x, f.y, f.r * 0.9, 3, f.dir, 0.48);
         }
       } else if (b === bursts || b === vents) {
-        f.x += f.vx * dt;
-        f.y += f.vy * dt;
-        f.angle += f.spin * dt;
+        // A hitscan event arrives before the pilot thread has finished charging.
+        // Integrate only the part of this step after the discharge.
+        let step = dt;
+        if (f.energyLife > 0) {
+          if (f.life > f.energyLife) { f.alpha = 0; continue; }
+          step = min(dt, f.energyLife - f.life);
+          f.alpha = f.opacity * f.life / f.energyLife;
+        }
+        f.x += f.vx * step;
+        f.y += f.vy * step;
+        f.angle += f.spin * step;
         if (f.kind === 'brass') {
           f.z += (f.vz - 93 * dt) * dt;
           f.vz -= 186 * dt;
@@ -147,7 +157,7 @@
             f.vx *= 0.53; f.vy *= 0.53; f.spin *= 0.49;
           }
           f.alpha = f.opacity * min(1, 3.5 * k);
-        } else if (f.kind === 'spark') f.vy += f.gravity * dt;
+        } else if (f.kind === 'spark') f.vy += f.gravity * step;
         else if (f.kind === 'plate') f.vy += 115 * dt;
         else if (f.kind === 'flare') {
           const drag = exp(-1.85 * dt);
@@ -165,7 +175,7 @@
     f.x = x; f.y = y; f.vx = vx; f.vy = vy;
     f.layer = layer; f.air = layer === SKY; f.rim = false;
     f.r = f.size = size;
-    f.owner = f.z = f.vz = f.bounces = f.gravity = 0;
+    f.owner = f.z = f.vz = f.bounces = f.gravity = f.energyLife = 0;
     f.angle = atan2(vy, vx);
     f.spin = kind === 'plate' ? (vx < 0 ? -9 : 9) : 0;
     return f;
@@ -214,6 +224,9 @@
     vents.limit = min(max(20, Math.ceil(vents.cap * budget)), smoke);
     bursts.limit = min(max(64, Math.ceil(bursts.cap * budget)), parts, smoke);
     falls.limit = reduced ? 0 : Math.ceil(falls.cap * crowd);
+    energyImpacts.limit = energyActive() ? Math.ceil(energyImpacts.cap * budget) : 0;
+    energySparks = reduced ? 0 : min(bursts.limit >> 2, Math.ceil(36 * fxQuality));
+    energyLightLimit = reduced ? 0 : Math.ceil(14 * fxQuality);
     sight = api.sight ? num(api.sight(), 1e6) : 1e6;
     vision = api.vision ? num(api.vision(), sight) : sight;
     wall = api.blockHalf ? num(api.blockHalf()) : 0;
@@ -253,8 +266,8 @@
       scale:1, scaleX:1, scaleY:1, pitch:0, pitchV:0, roll:0, rollV:0, bank:0,
       bounce:0, bounceV:0, heave:0, heaveV:0, barrelRecoil:0, barrelV:0, recoil:0,
       sideRecoilL:0, sideRecoilR:0, lastGunRecoil:0, lastCd:0, barrelSpin:0, barrelPhase:0,
-      heat:0, doorOpen:0, sweepAngle:0, blip:0, blipX:0, blipY:0, muzzle:0, tier:0, ventT:0,
-      strobePhase:0, cableSway:0, cableV:0, cableTension:0, hooked:false, equipment:null,
+      heat:0, doorOpen:0, sweepAngle:0, blip:0, blipX:0, blipY:0, muzzle:0, tier:0, ventT:0, chargeCd:0,
+      strobePhase:0, cableSway:0, cableV:0, cableTension:0, hooked:false, equipment:null, chargeCd:0,
       steerAngle:0, wheelAngle:0, drive:0, laneOffset:0, lanePhase:0, speedScale:1,
       lastFl:undefined, lastAtk:0, lastFlash:0, fired:false, firing:false,
       trackX:0, trackY:0, trackNX:0, trackNY:0, trackReady:false, tread:false,
@@ -1398,6 +1411,12 @@
   const modelCiws = [11.16, 11.16, 5.1, 5.01, 5.99];
   const modelSniper = [12.52, 14.1, 13.86, 13.67, 12.73, 15.47];
   const modelFlame = [7.43, 7.43, 6.65, 6.18, 5.6];
+  const turretTip = [12.6, 12.6, 14.6, 12.8, 13.2, 15.8];
+  const modelTurret = [9.81, 10.07, 11.62, 10.75, 11.3, 12.28];
+  const modelArty = [8, 21.67, 12.36, 14.54, 25.8, 26.6, 25.4];
+  const tankBarrel = [17.5, 18.8, 19, 19.2, 20, 21];
+  const truckTip = [9.3, 9.3, 8.8, 10.9, 3.9, 10.9, 8.6];
+  const chinTip = [4, 6.87, 6.87, 4.4, 4.6];
   const tier = k => num(api.tierOf?.(k)) | 0;
 
   function gunTick(g, dt) {
@@ -1534,13 +1553,14 @@
     const fl = num(api.L?.('flame')), wl = num(api.L?.('walls'));
     if (fl <= 0 || wl <= 0) return;
     const reach = wall + min(60, 26 + 4 * fl), list = run.enemies || EMPTY;
+    const helRange = !reduced && energyActive() && api.sg?.('flame', 'instant') ? 90 : 0;
     for (let i = 0; i < list.length; ++i) {
       const e = list[i];
-      if (e.dead || !(max(abs(e.x), abs(e.y)) <= reach)) continue;
+      if (e.dead || !(max(abs(e.x), abs(e.y)) <= reach + helRange)) continue;
       const tip = (customMounts ? modelFlame : flameTip)[tier('flame')] || flameTip[0];
       flameBase = num(api.wallHalfAt?.(wl), wall) + 1.6 * tip;
       flameLength = clamp(reach - flameBase, 12, 60);
-      flameHel = !!api.sg?.('flame', 'instant');
+      flameHel = !!helRange || !!api.sg?.('flame', 'instant');
       break;
     }
     emberT -= dt;
@@ -1650,6 +1670,7 @@
   let unitTick = false, airTick = false, skyTick = false;
   function begin(game) {
     restoreAll();
+    resetEnergyFrame();
     run = game || null;
     order = 0; frame += 3;
     prepared = false;
@@ -1659,6 +1680,7 @@
     traffic.fill(null);
     infantryBefore.fill(null); watched = 0;
     for (let i = 0; i < buffers.length; ++i) buffers[i].count = buffers[i].cursor = 0;
+    resetEnergyFrame();
     if (!run) return;
     setQuality();
     bindEquipment();
@@ -1672,6 +1694,7 @@
 
   function preUpdate(dt) {
     restoreAll();
+    resetEnergyFrame();
     if (api.G !== run) begin(api.G);
     if (!run) return;
     dt = stepTime(dt);
@@ -1956,6 +1979,7 @@
             line(c, f.x, f.y, f.x - 0.14 * f.vx, f.y - 0.14 * f.vy, r * 0.85, '#ff8e3c');
             hasAdd = true;
           } else if (f.kind === 'spark') {
+            if (f.energyLife > 0 && (!energyActive() || reduced)) continue;
             line(c, f.x, f.y, f.x - 0.09 * f.vx, f.y - 0.09 * f.vy, r, f.color);
           } else if (f.kind === 'plate') {
             c.save();
@@ -2018,6 +2042,574 @@
     oval(c, x, y, rx * 0.8, ry * 0.8, color);
     c.globalAlpha = power * 0.42;
     oval(c, x, y, rx * 0.43, ry * 0.43, color);
+  }
+
+  // Energy FX. Compile the complete sgBeam/sigChain palette once. Even a
+  // foreign CSV can use the nearest baked inks without building CSS mid-frame.
+  const energyColors = Object.create(null), swatches = [], extraColors = [];
+  let nextColor = 0;
+  function energyInk(r, g, b) {
+    return 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
+  }
+  function pigment(r, g, b) {
+    const rgb = { r, g, b, nr:r / 255, ng:g / 255, nb:b / 255,
+      core:energyInk(240 + r / 17, 240 + g / 17, 240 + b / 17),
+      mid:energyInk(r, g, b), outer:energyInk(r * r / 255, g * g / 255, b * b / 255),
+      hot:energyInk(153 + 0.4 * r, 153 + 0.4 * g, 153 + 0.4 * b) };
+    energyColors[r + ',' + g + ',' + b] = rgb;
+    swatches.push(rgb);
+    return rgb;
+  }
+  const ion = pigment(150,225,255), electric = pigment(120,200,255), boltBlue = pigment(90,170,255);
+  const hel = pigment(255,110,80), rail = pigment(200,230,255), amber = pigment(255,200,150);
+  const marksman = pigment(190,235,255), pulseRed = pigment(255,120,100);
+  pigment(255,140,110); pigment(255,120,90); pigment(255,215,170); pigment(255,240,220);
+  pigment(200,235,255); pigment(214,236,255); pigment(255,210,150); pigment(255,210,140);
+  pigment(170,230,255); pigment(255,230,190);
+  for (let i = 0; i < 8; ++i) {
+    pigment(i & 1 ? 255 : 0, i & 2 ? 255 : 0, i & 4 ? 255 : 0);
+    extraColors.push({ csv:'', r:0, g:0, b:0, nr:0, ng:0, nb:0, core:'', mid:'', outer:'', hot:'' });
+  }
+  pigment(40,155,255); pigment(130,70,255); pigment(255,85,180); pigment(85,255,175);
+  function parseRgb(csv) {
+    if (typeof csv !== 'string' || !csv || csv.length > 32) return ion;
+    const known = energyColors[csv];
+    if (known) return known;
+    for (let i = 0; i < extraColors.length; ++i) if (extraColors[i].csv === csv) return extraColors[i];
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < csv.length; ++i) {
+      const ch = csv.charCodeAt(i);
+      if (ch === 44) { r = g; g = b; b = 0; ++n; }
+      else if (ch >= 48 && ch <= 57) b = min(255, b * 10 + ch - 48);
+      else if (ch !== 32) return ion;
+    }
+    if (n !== 2) return ion;
+    let best = ion, dist = Infinity;
+    for (let i = 0; i < swatches.length; ++i) {
+      const s = swatches[i], dr = r - s.r, dg = g - s.g, db = b - s.b;
+      const d = dr * dr + dg * dg + db * db;
+      if (d < dist) { dist = d; best = s; }
+    }
+    const out = extraColors[nextColor++ & 7];
+    out.csv = csv; out.r = r; out.g = g; out.b = b;
+    out.nr = r / 255; out.ng = g / 255; out.nb = b / 255;
+    out.core = best.core; out.mid = best.mid; out.outer = best.outer; out.hot = best.hot;
+    return out;
+  }
+
+  function energyActive() {
+    return !(api.GFX?.fx < 0.5) && (api.isAAA?.() || (api.GFX?.tier ?? api.gfxTier?.() ?? 0) >= 2);
+  }
+  function energyNoise(n) {
+    n = Math.imul(n ^ (n >>> 16), 0x7feb352d);
+    n = Math.imul(n ^ (n >>> 15), 0x846ca68b);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+  const beamWidth = f => clamp(num(f.w, 1), 0.4, 6);
+  const beamValid = f => validNumber(f?.x) && validNumber(f.y) && validNumber(f.x2) && validNumber(f.y2);
+  const nodeValid = p => validNumber(p?.[0]) && validNumber(p[1]);
+  const chainValid = pts => pts?.length >= 2 && nodeValid(pts[0]) && nodeValid(pts[1]);
+  const chainColor = (f, bolt) => f.c ? parseRgb(f.c) : bolt ? boltBlue : electric;
+
+  function resetEnergyFrame() {
+    energyLights = 0;
+    prelit = false;
+    nativeBoltStart = -1;
+  }
+  function submitEnergyLight(x, y, r, cr, cg, cb, inten) {
+    if (energyLights >= energyLightLimit) return;
+    const gl = fort.chaosgl2;
+    inten = clamp(inten, 0.45, 1.35);
+    if (typeof gl?.submitLight === 'function') gl.submitLight(x, y, r, cr, cg, cb, inten);
+    else if (typeof api.addChaosLight === 'function') api.addChaosLight(x, y, r, cr, cg, cb, inten);
+    else return;
+    ++energyLights;
+  }
+  function beamLights(f, k, rgb, w) {
+    if (energyLights >= energyLightLimit || k < 0.035) return;
+    const age = 1 - k, u = sat(age / 0.22), p = sat((age - 0.22) / 0.46), d = sat((age - 0.68) / 0.32);
+    const power = u * u * (1 - d), snap = (1 - p) * (1 - p);
+    if (d < 0.7) submitEnergyLight(f.x, f.y, (17 + w * 14) * (0.52 + 0.65 * power),
+      rgb.nr, rgb.ng, rgb.nb, 0.45 + power * (0.38 + 0.47 * snap));
+    if (age < 0.22) return;
+    submitEnergyLight(f.x2, f.y2, (25 + 15 * w) * (1.12 - 0.69 * d),
+      mix(rgb.nr, 1, d), mix(rgb.ng, 0.37, d), mix(rgb.nb, 0.09, d), 0.45 + power * (0.55 + 0.35 * snap));
+    const dx = f.x2 - f.x, dy = f.y2 - f.y;
+    if (!d && fxQuality > 0.55 && (w >= 1.6 || dx * dx + dy * dy > 160 * 160))
+      submitEnergyLight(f.x + dx * 0.5, f.y + dy * 0.5, 41 + w * 16, rgb.nr, rgb.ng, rgb.nb, 0.5 + 0.2 * snap);
+  }
+  function chainLights(pts, k, rgb) {
+    if (k < 0.1) return;
+    for (let i = 0; i < pts.length && energyLights < energyLightLimit; ++i) {
+      const q = pts[i];
+      if (nodeValid(q)) submitEnergyLight(q[0], q[1], (i ? 19 : 24) + k * 13,
+        rgb.nr, rgb.ng, rgb.nb, 0.45 + k * (i ? 0.59 : 0.77));
+    }
+  }
+
+  // ChaosGL2 harvests lights BEFORE WREC draws, and drawWorldStart follows
+  // recording. Supply this frame's lights here, once, even on paused frames.
+  function prepareEnergyLights() {
+    resetEnergyFrame();
+    if (!run || !energyActive()) return false;
+    const sig = run.sgfx || EMPTY, fx = run.fx || EMPTY;
+    for (let i = 0; i < sig.length && energyLights < energyLightLimit; ++i) {
+      const f = sig[i], k = sat(f.life / f.max);
+      if (f.k === 'beam' && beamValid(f)) beamLights(f, k, parseRgb(f.c), beamWidth(f));
+      else if (f.k === 'arc' && chainValid(f.pts)) chainLights(f.pts, k, chainColor(f, false));
+    }
+    // The native renderer draws legacy bolts as straight ribbons, bypassing
+    // drawFx. Remember where to add their leaders in the world additive pass.
+    for (let i = 0; i < fx.length; ++i) {
+      const f = fx[i];
+      if (f.k !== 'bolt' || !chainValid(f.pts)) continue;
+      if (nativeBoltStart < 0) nativeBoltStart = i;
+      if (energyLights >= energyLightLimit) break;
+      chainLights(f.pts, sat(f.life / f.max), chainColor(f, true));
+    }
+    prelit = true;
+    return false;
+  }
+
+  function energyImpact(x, y, normal, r, seed, rgb, delay, life, zap) {
+    const spot = reserve(energyImpacts, life, reduced ? 0.38 : 1, rgb.outer);
+    spot.x = x; spot.y = y; spot.r = r; spot.normal = normal; spot.seed = seed;
+    spot.hot = rgb.hot; spot.delay = delay; spot.electric = zap;
+    const count = min(energySparks, zap ? (fxQuality > 0.7 ? 3 : 2) : 3 + (2.9 * fxQuality | 0));
+    energySparks -= count;
+    for (let j = 0; j < count; ++j) {
+      const h = seed + j * 17, z = energyNoise(h);
+      const a = normal + ((j + z) / count - 0.5) * (zap ? 3.9 : 2.32);
+      const v = (zap ? 44 : 66) + energyNoise(h + 1) * (zap ? 54 : 76);
+      const ttl = (zap ? 0.12 : 0.22) + 0.13 * energyNoise(h + 2);
+      const spark = puff('spark', x, y, cos(a) * v, sin(a) * v, 0.57 + z * 0.69, ttl + delay,
+        j & 1 ? (zap ? rgb.mid : '#ffab46') : rgb.hot, 0.96, ENEMY);
+      if (spark) {
+        spark.energyLife = ttl; spark.gravity = zap ? 48 : 174;
+        if (delay) spark.alpha = 0;
+      }
+    }
+  }
+  function onEnergyBeam(f) {
+    if (!run || !energyImpacts.limit || !energyActive() || !beamValid(f)) return;
+    const life = clamp(num(f.max, 0.16), 0.01, 1);
+    energyImpact(f.x2, f.y2, atan2(f.y2 - f.y, f.x2 - f.x) + PI, 2.4 + 1.45 * beamWidth(f),
+      num(f.seed) * 65536 | 0, parseRgb(f.c), life * 0.22, max(0.42, life + 0.18), false);
+  }
+  function onEnergyArc(f) {
+    if (!run || !energyImpacts.limit || !energyActive() || !chainValid(f?.pts)) return;
+    const pts = f.pts, rgb = chainColor(f, false), seed = num(f.seed) * 65536 | 0;
+    const n = min(pts.length - 1, 12, energyImpacts.limit);
+    for (let i = 1; i <= n; ++i) {
+      const a = pts[i - 1], b = pts[i];
+      if (nodeValid(a) && nodeValid(b)) energyImpact(b[0], b[1], atan2(a[1] - b[1], a[0] - b[0]),
+        3.1, seed + 101 * i, rgb, 0, 0.34, true);
+    }
+  }
+  function drawEnergyImpacts(c) {
+    for (let i = 0; i < energyImpacts.count; ++i) {
+      const f = energyImpacts.items[i], age = f.maxLife - f.life - f.delay;
+      if (age < 0 || f.alpha < 0.04) continue;
+      const d = age / (f.maxLife - f.delay), k = f.opacity * (1 - d);
+      const zap = f.electric, r = f.r, x = f.x, y = f.y;
+      const heat = reduced ? 0.64 : 0.84 + 0.16 * sin(time * 45 + f.seed);
+      const col = zap ? f.color : '#ff631d';
+      c.globalAlpha = 0.22 * k * heat;
+      oval(c, x, y, r * (2.3 - d), r * (1.9 - d), col);
+      c.globalAlpha = 0.7 * k;
+      oval(c, x, y, r * (0.88 - 0.49 * d), r * (0.74 - 0.42 * d), zap ? f.hot : '#ff9d39');
+      if (reduced || fxQuality < 0.45) continue;
+      c.globalAlpha = 0.34 * k * k;
+      arc(c, x, y, r * (1.4 + 4.3 * sqrt(d)), 0, TAU, 0.64 + k * 0.64, col);
+      c.globalAlpha = k * heat;
+      oval(c, x + cos(f.normal) * r * 0.38, y + sin(f.normal) * r * 0.38,
+        r * 0.47 * heat, r * 0.32 * heat, f.hot);
+    }
+  }
+
+  // One hop or one winding of a shaft at a time. Stroke the same path for
+  // every layer so the white filament never slips off its coloured sheath.
+  const _lx = new Float32Array(33), _ly = new Float32Array(33);
+  const _bx = new Float32Array(5), _by = new Float32Array(5);
+  function traceEnergy(c, n) {
+    c.beginPath(); c.moveTo(_lx[0], _ly[0]);
+    for (let j = 1; j <= n; ++j) c.lineTo(_lx[j], _ly[j]);
+  }
+  function energyStroke(c, w, col, alpha) {
+    c.globalAlpha = alpha; c.lineWidth = w; c.strokeStyle = col; c.stroke();
+  }
+  function plasmaCore(c, x, y, r, rgb, power, star) {
+    halo(c, x, y, r * 3.55, r * 3.27, rgb.outer, power);
+    c.globalAlpha = power * 0.69;
+    oval(c, x, y, r, r * 0.93, rgb.mid);
+    if (star && !reduced && fxQuality >= 0.45) {
+      c.globalAlpha = power * 0.53;
+      oval(c, x, y, r * 3.18, r * 0.14, rgb.hot);
+      oval(c, x, y, r * 0.12, r * 2.31, rgb.hot);
+    }
+    c.globalAlpha = power;
+    oval(c, x, y, r * 0.53, r * 0.49, rgb.core);
+  }
+  function capacitor(c, x, y, r, u, seed, rgb, full) {
+    const pull = 1 - u, power = 0.24 + 0.76 * u * u;
+    const radius = r * (0.22 + 1.24 * pull * pull);
+    if (!reduced) {
+      const n = fxQuality < 0.55 ? (full ? 3 : 2) :
+        full ? 4 + (energyNoise(seed) * 3 | 0) : 3 + (seed & 1);
+      const spin = TAU * energyNoise(seed + 1) + u * 1.16;
+      c.beginPath();
+      for (let j = 0; j < n; ++j) {
+        const h = seed + j * 23, a = spin + (j + 0.36 * energyNoise(h + 2)) * TAU / n;
+        const dx = cos(a), dy = sin(a), reach = r * (0.33 + pull * (1.68 + energyNoise(h + 3)));
+        const bend = reach * (0.12 + energyNoise(h ^ (time * 24 | 0)) * 0.19);
+        c.moveTo(x + dx * reach, y + dy * reach);
+        c.lineTo(x + dx * reach * 0.64 - dy * bend, y + dy * reach * 0.64 + dx * bend);
+        c.lineTo(x + dx * reach * 0.4 + dy * bend * 0.18, y + dy * reach * 0.4 - dx * bend * 0.18);
+        c.lineTo(x + dx * radius * 0.36, y + dy * radius * 0.36);
+      }
+      if (full && fxQuality > 0.55) energyStroke(c, 1.92, rgb.outer, 0.22 + power * 0.16);
+      energyStroke(c, full ? 0.81 : 0.59, rgb.hot, 0.23 + power * 0.54);
+      c.globalAlpha = 0.29 + 0.64 * power;
+      arc(c, x, y, radius, 0, TAU, 0.59 + 0.68 * power, rgb.mid);
+    }
+    plasmaCore(c, x, y, r * (0.22 + 0.55 * power), rgb, reduced ? 0.45 : power, full || u > 0.72);
+  }
+  function pilot(c, len, w, px, seed, rgb, u) {
+    capacitor(c, 0, 0, 4.2 + 1.56 * w, u, seed, rgb, true);
+    c.globalAlpha = 0.28 + 0.43 * u;
+    line(c, 0, 0, len, 0, max(0.44, min(0.91, px * 0.72)), rgb.hot);
+    if (!reduced && len > 12) {
+      const n = fxQuality < 0.55 ? 1 : 3, step = seed ^ (time * 24 | 0);
+      const span = min(7, len * 0.08);
+      c.beginPath();
+      for (let i = 0; i < n; ++i) {
+        const h = step + i * 7, x = span + (len - 2 * span) * (i + energyNoise(h)) / n;
+        const y = (energyNoise(h + 1) - 0.5) * 3.8;
+        c.moveTo(x - span, 0); c.lineTo(x - span * 0.2, y);
+        c.lineTo(x + span * 0.32, -y * 0.62); c.lineTo(x + span, 0);
+      }
+      energyStroke(c, 0.56, rgb.mid, 0.61);
+    }
+    plasmaCore(c, len, 0, 0.98 + u * 0.85, rgb, 0.51 + 0.41 * u, true);
+  }
+
+  // Local +X follows the beam. A compressed full arc records as a single
+  // instanced ring in WREC, including the backwards recoil front.
+  function pressureRing(c, x, radius, width, alpha, color) {
+    c.save();
+    try {
+      c.translate(x, 0); c.scale(0.32, 1);
+      c.globalAlpha = alpha;
+      arc(c, 0, 0, radius, 0, TAU, width, color);
+    } finally { c.restore(); }
+  }
+  function beamWave(c, len, w, rgb, phase, alpha, cooling) {
+    if (len < 4 || reduced) return;
+    const n = min(32, max(6, Math.ceil((7 + len / 9) * fxQuality)));
+    const turns = min(n * 0.25, 1.18 + len * 0.014) * TAU;
+    const amplitude = cooling ? 0.51 + w * 0.36 : 1.23 + w * 0.94;
+    _lx[0] = _ly[0] = _ly[n] = 0; _lx[n] = len;
+    for (let j = 1; j < n; ++j) {
+      const q = j / n;
+      _lx[j] = len * q;
+      _ly[j] = sin(q * turns - phase) * (4 * q * (1 - q)) * amplitude;
+    }
+    traceEnergy(c, n);
+    energyStroke(c, max(0.62, w * (cooling ? 1.18 : 0.74)), rgb.mid, alpha);
+    if (!cooling && fxQuality > 0.74 && len > 48) {
+      for (let j = 1; j < n; ++j) _ly[j] = -_ly[j];
+      traceEnergy(c, n);
+      energyStroke(c, max(0.47, w * 0.45), rgb.hot, alpha * 0.61);
+    }
+  }
+  function impactSpray(c, x, y, normal, r, seed, rgb, t, power, zap) {
+    if (reduced || power < 0.06) return;
+    const n = Math.ceil((zap ? 4 : 8) * fxQuality), travel = t * (2 - t);
+    for (let j = 0; j < n; ++j) {
+      const h = seed + 31 * j;
+      const a = normal + ((j + energyNoise(h)) / n - 0.5) * (zap ? 4.8 : 2.65);
+      const dx = cos(a), dy = sin(a);
+      const d = r * (0.71 + travel * (1.7 + 3.35 * energyNoise(h + 3)));
+      const l = r * (0.5 + energyNoise(h + 4)) * (1 - 0.49 * t);
+      const tx = x + dx * d, ty = y + dy * d;
+      c.globalAlpha = power * (0.64 + 0.36 * energyNoise(h + 5));
+      line(c, tx, ty, tx + dx * l, ty + dy * l, 0.62 + (j & 1) * 0.36, j & 1 ? rgb.hot : rgb.core);
+      if (!zap && !(j & 1) && fxQuality > 0.52)
+        oval(c, tx + dx * l, ty + dy * l, 0.96, 0.8, '#ffd383');
+    }
+  }
+  function discharge(c, len, w, seed, rgb, p) {
+    const tail = 1 - p, snap = reduced ? 0 : tail * tail * tail;
+    const r = 2.4 + w * 1.45, power = reduced ? 0.64 : 0.76 + 0.24 * tail;
+    const phase = TAU * energyNoise(seed) + p * 12;
+    c.globalAlpha = (0.18 + snap * 0.13) * power;
+    line(c, 0, 0, len, 0, w * (5.2 + 2.4 * snap), rgb.outer);
+    beamWave(c, len, w, rgb, phase, power * 0.74, false);
+    c.globalAlpha = 0.66 * power;
+    line(c, 0, 0, len, 0, w * (2.1 + 0.8 * snap), rgb.mid);
+    c.globalAlpha = power;
+    line(c, 0, 0, len, 0, max(0.7, w * 0.72), rgb.core);
+
+    if (!reduced) {
+      const blast = r * (0.88 + 1.36 * snap);
+      c.globalAlpha = 0.26 + 0.23 * snap;
+      oval(c, blast, 0, 1.36 * blast, 0.78 * blast, rgb.outer);
+      oval(c, blast * 0.68, 0, 1.12 * blast, 0.36 * blast, rgb.hot);
+      pressureRing(c, -r * p, r * (1.09 + 2.68 * sqrt(p)), 0.79 + snap, 0.68 * tail, rgb.mid);
+      const count = len < 18 ? 0 : fxQuality < 0.55 ? 1 : fxQuality < 0.8 || len < 115 ? 2 : 3;
+      for (let j = 0; j < count; ++j) {
+        const q = p * (1 + (count - 1) * 0.21) - j * 0.21;
+        if (q <= 0 || q >= 1) continue;
+        const x = q * len, size = r * (0.61 + 0.55 * q);
+        pressureRing(c, x, size, 0.72 + 0.56 * q, 0.42 + q * 0.47, rgb.hot);
+        c.globalAlpha = 0.27 + q * 0.48;
+        oval(c, x - size, 0, size * 1.8, size * 0.35, rgb.mid);
+      }
+    }
+    plasmaCore(c, 0, 0, r * (0.8 + 0.59 * snap), rgb, power, true);
+
+    const boil = reduced ? 1 : 1 + 0.13 * sin(phase * 1.7);
+    const hit = r * (1 + 0.58 * snap) * boil;
+    if (!reduced) {
+      c.globalAlpha = 0.68 * tail;
+      arc(c, len, 0, r * (1.18 + 3.6 * sqrt(p)), 0, TAU, 0.72 + 0.9 * tail, rgb.hot);
+      impactSpray(c, len, 0, PI, r, seed, rgb, p, tail, false);
+    }
+    c.globalAlpha = 0.16 + 0.18 * p;
+    oval(c, len, 0, 1.39 * hit, 1.61 * hit, '#ff7125');
+    plasmaCore(c, len, 0, hit, rgb, power, true);
+  }
+  function dissipate(c, len, w, seed, rgb, d) {
+    const k = 1 - d, r = 2.4 + 1.45 * w, power = k * (reduced ? 0.56 : 0.76);
+    c.globalAlpha = power * k * 0.29;
+    line(c, 0, 0, len, 0, w * (1.2 + k), rgb.outer);
+    beamWave(c, len, w, rgb, TAU * energyNoise(seed) + 12 + d * 4, power * 0.6, true);
+    c.globalAlpha = power * k;
+    line(c, 0, 0, len, 0, max(0.38, max(0.7, w * 0.72) * k), rgb.hot);
+    halo(c, 0, 0, r * 2.38, r * 1.86, '#ff9336', power);
+    c.globalAlpha = power;
+    oval(c, 0, 0, r * (0.3 + k * 0.44), r * 0.52, rgb.hot);
+    halo(c, len, 0, r * 3.1, r * 2.58, '#ff6622', k);
+    plasmaCore(c, len, 0, r * (0.55 + 0.45 * k), rgb, power * k, false);
+  }
+  function drawEnergyBeam(f, k, lo, px, c) {
+    if (!enabled(c) || lo || !energyActive() || !beamValid(f)) return false;
+    k = sat(k);
+    if (!k) return true;
+    const age = 1 - k, dx = f.x2 - f.x, dy = f.y2 - f.y, len = sqrt(dx * dx + dy * dy);
+    const rgb = parseRgb(f.c), seed = num(f.seed) * 65536 | 0, w = beamWidth(f);
+    if (!prelit) beamLights(f, k, rgb, w);
+    c.save();
+    try {
+      c.globalCompositeOperation = 'lighter';
+      c.translate(f.x, f.y); c.rotate(atan2(dy, dx));
+      if (age < 0.22) pilot(c, len, w, num(px, 1), seed, rgb, sat(age / 0.22));
+      else if (age < 0.68) discharge(c, len, w, seed, rgb, sat((age - 0.22) / 0.46));
+      else dissipate(c, len, w, seed, rgb, sat((age - 0.68) / 0.32));
+    } finally { c.restore(); }
+    return true;
+  }
+
+  function fork(c, vertex, dx, dy, len, side, h, rgb, scale, k) {
+    const a = side * (25 + 20 * energyNoise(h)) * (PI / 180);
+    const co = cos(a), si = sin(a), reach = min(34 * scale, len * (0.22 + 0.22 * energyNoise(h + 1)));
+    const ux = dx * co - dy * si, uy = dy * co + dx * si;
+    const n = fxQuality > 0.65 && (h & 1) ? 4 : 3;
+    const x = _bx[0] = _lx[vertex], y = _by[0] = _ly[vertex];
+    for (let j = 1; j <= n; ++j) {
+      const off = j === n ? 0 : (energyNoise(h + 5 * j) - 0.5) * reach * 0.27;
+      const along = reach * j / n;
+      _bx[j] = x + ux * along - uy * off;
+      _by[j] = y + uy * along + ux * off;
+    }
+    for (let j = 1; j <= n; ++j) {
+      const w = 2 * scale * (1 - 0.6 * (j - 1) / (n - 1));
+      c.beginPath(); c.moveTo(_bx[j - 1], _by[j - 1]); c.lineTo(_bx[j], _by[j]);
+      energyStroke(c, 0.52 * w, rgb.mid, 0.72 * k);
+      energyStroke(c, 0.28 * w, rgb.core, 0.75 * k);
+    }
+    if (fxQuality > 0.68 && energyNoise(h + 2) < 0.39) {
+      const q = reach * 0.34;
+      c.beginPath(); c.moveTo(_bx[2], _by[2]);
+      c.lineTo(_bx[2] + (ux - uy * side) * q * 0.45, _by[2] + (uy + ux * side) * q * 0.45);
+      c.lineTo(_bx[2] + (ux - uy * side * 0.32) * q, _by[2] + (uy + ux * side * 0.32) * q);
+      energyStroke(c, 0.43 * scale, rgb.hot, 0.61 * k);
+    }
+  }
+  function electricNode(c, x, y, normal, h, k, rgb, scale, origin) {
+    const r = (origin ? 4.1 : 3.44) * scale, t = 1 - k;
+    plasmaCore(c, x, y, r * (0.73 + 0.27 * k), rgb, reduced ? k * 0.54 : k, origin || k > 0.64);
+    if (reduced) return;
+    if (!origin) {
+      c.globalAlpha = 0.66 * k * k;
+      arc(c, x, y, r * (1.09 + 3.63 * sqrt(t)), 0, TAU, scale * (0.59 + 0.53 * k), rgb.mid);
+      impactSpray(c, x, y, normal, r, h, rgb, t, k, true);
+    }
+    // Corona fingers strike out radially. At a contact they crawl sideways
+    // around the struck surface, all in a single stroked path per node.
+    const count = fxQuality < 0.55 ? 1 : origin ? 3 : 2 + (h & 1);
+    c.beginPath();
+    for (let j = 0; j < count; ++j) {
+      const s = h + j * 41, a = TAU * (j + 0.6 * energyNoise(s)) / count;
+      const dx = cos(a) * r, dy = sin(a) * r;
+      const span = 1.65 + 0.83 * energyNoise(s + 1), bend = 0.36 + 0.36 * energyNoise(s + 2);
+      if (origin) {
+        c.moveTo(x + dx * 0.55, y + dy * 0.55);
+        c.lineTo(x + dx * 1.14 - dy * bend, y + dy * 1.14 + dx * bend);
+        c.lineTo(x + dx * 1.46, y + dy * 1.46);
+        c.lineTo(x + dx * span - dy * 0.28, y + dy * span + dx * 0.28);
+      } else {
+        c.moveTo(x + dx * 0.69, y + dy * 0.69);
+        c.lineTo(x + dx * span - dy * bend, y + dy * span + dx * bend);
+        c.lineTo(x + dx * 0.91 - dy * 1.05, y + dy * 0.91 + dx * 1.05);
+        c.lineTo(x + dx * bend - dy * span, y + dy * bend + dx * span);
+      }
+    }
+    if (fxQuality > 0.6) energyStroke(c, 1.64 * scale, rgb.outer, 0.4 * k);
+    energyStroke(c, 0.63 * scale, rgb.hot, 0.89 * k);
+  }
+  function drawForkedLightning(c, pts, seed, k, rgb, scale, isBolt) {
+    if (k <= 0) return;
+    if (!prelit) chainLights(pts, k, rgb);
+    seed = num(seed, pts[0][0] * 0.73 + pts[0][1] * 0.37);
+    const step = reduced ? 0 : Math.floor(time * 24 + seed * 0.17);
+    const key = (seed * 65536 | 0) ^ Math.imul(step, 0x9e3779b1);
+    const busy = crowd < 0.55 || fxQuality < 0.55;
+    const n = busy || reduced ? 6 : isBolt || fxQuality > 0.78 ? 8 : 7;
+    electricNode(c, pts[0][0], pts[0][1], 0, key, k, rgb, scale, true);
+    for (let i = 1; i < pts.length; ++i) {
+      const a = pts[i - 1], b = pts[i];
+      if (!nodeValid(a) || !nodeValid(b)) continue;
+      const x = a[0], y = a[1], dx = b[0] - x, dy = b[1] - y;
+      const len = sqrt(dx * dx + dy * dy), h = key ^ Math.imul(i, 0x85ebca6b);
+      if (len > 0.01) {
+        const ux = dx / len, uy = dy / len;
+        const span = min(len * 0.135, (isBolt ? 9.6 : 7.4) * scale) * motion;
+        _lx[0] = x; _ly[0] = y; _lx[n] = b[0]; _ly[n] = b[1];
+        for (let j = 1; j < n; ++j) {
+          const q = (j + (energyNoise(h + j) - 0.5) * 0.61) / n;
+          const off = (energyNoise(h - j) * 2 - 1) * span * (0.63 + 1.48 * q * (1 - q));
+          _lx[j] = x + dx * q - uy * off;
+          _ly[j] = y + dy * q + ux * off;
+        }
+        traceEnergy(c, n);
+        energyStroke(c, 5.4 * scale, rgb.outer, 0.28 * k);
+        energyStroke(c, 2.0 * scale, rgb.mid, 0.80 * k);
+        energyStroke(c, 0.78 * scale, rgb.core, 0.96 * k);
+        const branches = reduced || len < 3 ? 0 : busy ? 1 + (energyNoise(h) < fxQuality ? 1 : 0) : 2 + (h & 1);
+        for (let j = 0; j < branches; ++j) {
+          const s = h + 71 * (j + 1);
+          const v = 1 + ((j + 0.2 + 0.6 * energyNoise(s)) * (n - 2) / branches | 0);
+          fork(c, v, ux, uy, len, (h + j) & 1 ? -1 : 1, s, rgb, scale, k);
+        }
+      }
+      electricNode(c, b[0], b[1], atan2(-dy, -dx), h, k, rgb, scale, false);
+    }
+  }
+  function drawEnergyArc(f, k, lo, px, c) {
+    if (!enabled(c) || lo || !energyActive() || !chainValid(f?.pts)) return false;
+    c.save();
+    try {
+      c.globalCompositeOperation = 'lighter';
+      drawForkedLightning(c, f.pts, f.seed, sat(k), chainColor(f, false), clamp(num(px, 1), 1, 1.35), false);
+    } finally { c.restore(); }
+    return true;
+  }
+  function drawEnergyBolt(f, k, t, c) {
+    if (!enabled(c) || !energyActive() || !chainValid(f?.pts)) return false;
+    const cap = c.lineCap, join = c.lineJoin;
+    c.save();
+    try {
+      c.globalCompositeOperation = 'lighter';
+      c.lineCap = c.lineJoin = 'round';
+      drawForkedLightning(c, f.pts, f.seed, sat(k), chainColor(f, true), 1.14, true);
+    } finally {
+      // WREC's transform stack does not track these two plain properties.
+      c.lineCap = cap; c.lineJoin = join;
+      c.restore();
+    }
+    return true;
+  }
+
+  function canSpool() {
+    if (reduced || !energyActive()) return false;
+    for (let j = 0; j < 2; ++j) {
+      const list = (j ? run.sky : run.enemies) || EMPTY;
+      for (let i = 0; i < list.length; ++i) {
+        const e = list[i];
+        if (e && !e.dead && !(e.hp <= 0)) return true;
+      }
+    }
+    return false;
+  }
+  function chargeClock(u, kind) {
+    if (u._boDown || u.dead || u.stun > 0 || u.svc) return 0;
+    let cd = u.cd;
+    if (kind === 'arty') cd = num(cd, run.artyT);
+    else if (kind === 'gunship') {
+      // cd covers deployment. Subsequent HEL rotations reload on gr.l.
+      if (u.gs || u.gk === 'l') return 0;
+      if (!(cd > 0)) cd = u.gr?.l;
+    }
+    if (!(cd > 0 && cd <= 0.28)) return 0;
+    if (kind === 'tesla') return cd;
+    if (kind !== 'sniper' && kind !== 'turret' && kind !== 'tank' && kind !== 'truck' &&
+        kind !== 'heli' && kind !== 'gunship' && kind !== 'arty') return 0;
+    if (u.fuel != null && (kind === 'heli' ? !(u.alt > 0.6) : u.fuel <= 0)) return 0;
+    return api.sg?.(kind, 'instant') ? cd : 0;
+  }
+  function chargeMount(c, u, kind, cd) {
+    const p = u._anim, seed = num(p?.seed) * 65536 | 0, q = 1 - cd / 0.28;
+    const x = num(p?.x, u.x), y = num(p?.y, u.y), a = num(p?.angle, num(u.ang));
+    const t = kind === 'sniper' || kind === 'tesla' || kind === 'turret' ? p.tier : tier(kind);
+    let length, pivot = 0, sep = 0, ang = a, rgb = ion, r = 5.2;
+    if (kind === 'tesla') {
+      length = p.muzzle * p.scale;
+      if (t === 3) sep = (customMounts ? 3.48 : 3.6) * p.scale;
+      rgb = api.sg?.('tesla', 'instant') ? hel : electric;
+    } else if (kind === 'sniper') {
+      length = ((customMounts ? modelSniper : sniperTip)[t] || sniperTip[0]) * p.scale;
+      rgb = marksman;
+    } else if (kind === 'turret') {
+      length = ((customMounts ? modelTurret : turretTip)[t] || turretTip[0]) * p.scale;
+      if (t === 1) sep = 1.22 * p.scale;
+    } else if (kind === 'arty') {
+      const stage = t >= 3 ? t : max(t, min(2, num(api.artyTier?.(), 1) - 1));
+      length = customMounts ? modelArty[stage] || 25.4 : stage >= 4 ? 32 : 16;
+      rgb = rail; r = 7.1;
+    } else {
+      const model = !!fort.models?.enabled;
+      ang = p.turretAngle;
+      if (kind === 'tank') {
+        length = ((tankBarrel[t] || 17.5) + (model ? 1 : 1.4) - 2.16 * p.recoil) * p.scale;
+        if (model && !t) length *= 0.91;
+        rgb = amber; r = 6.8;
+      } else if (kind === 'truck') {
+        pivot = (t >= 3 ? -2 : -3.5) * p.scale;
+        length = ((truckTip[t] || 9.3) - 0.43 * p.recoil) * p.scale;
+        rgb = pulseRed;
+      } else {
+        const size = num(api.US?.heli, 2);
+        pivot = (t === 4 ? 9 : t === 3 ? 10.8 : t ? 8.61 : 6.78) * size;
+        length = ((chinTip[t] || 4) - 0.53 * p.recoil) * size;
+        if (model) {
+          const rel = ang - a;
+          const lx = (pivot + length * cos(rel)) * p.scaleX, ly = length * sin(rel) * p.scaleY;
+          capacitor(c, x + lx * cos(a) - ly * sin(a), y + lx * sin(a) + ly * cos(a), r, q, seed, rgb, false);
+          return;
+        }
+      }
+    }
+    const dx = cos(ang), dy = sin(ang);
+    const tx = x + pivot * cos(a) + length * dx, ty = y + pivot * sin(a) + length * dy;
+    capacitor(c, tx - dy * sep, ty + dx * sep, r, q, seed, rgb, false);
+    if (sep) capacitor(c, tx + dy * sep, ty - dx * sep, r, q, seed + 17, rgb, false);
+  }
+  function chargeGunship(c, p, banked) {
+    const wing = tier('gunship') === 4, scale = num(api.US?.gunship, 2.2);
+    const x = (wing ? 12.8 : 6.3) * scale, y = (wing ? 0 : -1.6) * scale;
+    capacitor(c, banked ? x * p.scaleX : x, banked ? y * p.scaleY : y, 6.7,
+      1 - p.chargeCd / 0.28, p.seed * 65536 | 0, hel, false);
   }
 
   function radarArt(c, p, batched) {
@@ -2088,6 +2680,8 @@
 
   function bunkerArt(c, batched) {
     if (!flameLength) return;
+    const charge = flameHel && !reduced && energyActive();
+    const cd = num(run.lzT, 0.1) - 0.1 + num(run.flameT);
     for (let i = 0; i < 3; ++i) {
       const a = portAngles[i], q = time * 28 + i * 4.3, pulse = sin(q) * motion;
       const len = flameLength * (0.94 + pulse * 0.09);
@@ -2103,6 +2697,7 @@
           oval(c, 0, 0, 2.2, 1.4, '#eeffff');
           arc(c, 0, 0, 3.8 + 0.56 * pulse, -1.18, 1.18, 0.83, '#84ecff');
           arc(c, 0, 0, 5.1 - 0.56 * pulse, -0.86, 0.86, 0.58, '#db9dff');
+          if (charge) capacitor(c, 0, 0, 5.8, sat(1 - cd / 0.2), 311 + i * 47, ion, false);
         } else {
           const w = 3.6 + len * 0.12, bend = 2.4 * cos(q * 0.78) * motion;
           halo(c, len * 0.32, 0, len * 0.78, w * 2.2, '#ff5e11', 0.5 + pulse * 0.1);
@@ -2808,7 +3403,7 @@
     if (!enabled(c)) return;
     rings(c, ENEMY);
     const list = run.enemies || EMPTY;
-    let anyAdd = !!(run.tbD && !run.tbD.air);
+    let anyAdd = !!(run.tbD && !run.tbD.air) || energyImpacts.count > 0;
     for (let i = 0; i < list.length; ++i) {
       const e = list[i], p = e._anim;
       if (!p || e.dead || e._cull || e.chute > 0 || e.lc) continue;
@@ -2831,6 +3426,7 @@
           if ((e.robo || p.deflect) && visible(e)) enemyAccent(c, e, p, true);
           else if (e.tb && p.telegraph && visible(e)) warningCore(c, p, radius(e, 40), true);
         }
+        if (energyImpacts.count) drawEnergyImpacts(c);
         if (run.tbD && !run.tbD.air) deathArt(c, run.tbD, true);
       } finally { c.restore(); }
     }
@@ -2853,10 +3449,16 @@
     if (!enabled(c)) return;
     rings(c, UNIT);
     const list = run.units || EMPTY, aa = run.aa || EMPTY;
-    let anyAdd = flameLength > 0;
+    const spool = canSpool();
+    const gunCd = spool && run.gun?._anim ? chargeClock(run.gun, 'arty') : 0;
+    const nativeBolts = nativeBoltStart >= 0 && !!(api.cvGL && c.canvas === api.cvGL) && energyActive();
+    let anyAdd = flameLength > 0 || gunCd > 0 || nativeBolts;
     for (let i = 0; i < list.length; ++i) {
       const u = list[i];
       if (!u._anim) continue;
+      const cd = spool ? chargeClock(u, u.k) : 0;
+      u._anim.chargeCd = cd;
+      if (cd > 0) anyAdd = true;
       if (mobile(u.k)) runningGear(c, u._anim);
       else if (u.k === 'tesla' && (u._anim.barrelSpin * motion >= 0.024 || u._anim.heat >= 0.025)) anyAdd = true;
     }
@@ -2872,12 +3474,16 @@
       for (let i = 0; !anyAdd && i < hc.length; ++i) if (hc[i]._anim && hc[i].st !== 'home') { anyAdd = true; break; }
     }
     if (anyAdd) {
+      const cap = c.lineCap, join = c.lineJoin;
       c.save();
       try {
         c.globalCompositeOperation = 'lighter';
+        if (gunCd > 0) chargeMount(c, run.gun, 'arty', gunCd);
         for (let i = 0; i < list.length; ++i) {
-          const u = list[i];
-          if (u._anim && u.k === 'tesla') ciwsArt(c, u._anim, true);
+          const u = list[i], p = u._anim;
+          if (!p) continue;
+          if (u.k === 'tesla') ciwsArt(c, p, true);
+          if (p.chargeCd > 0) chargeMount(c, u, u.k, p.chargeCd);
         }
         for (let i = 0; i < aa.length; ++i) {
           const u = aa[i];
@@ -2885,7 +3491,20 @@
         }
         bunkerArt(c, true);
         crewStrobes(c, run.mp, false, true); crewStrobes(c, run.hg, true, true);
-      } finally { c.restore(); }
+        if (nativeBolts) {
+          c.lineCap = c.lineJoin = 'round';
+          const fx = run.fx || EMPTY;
+          for (let i = nativeBoltStart; i < fx.length; ++i) {
+            const f = fx[i];
+            if (f.k === 'bolt' && chainValid(f.pts)) {
+              drawForkedLightning(c, f.pts, f.seed, sat(f.life / f.max), chainColor(f, true), 1.14, true);
+            }
+          }
+        }
+      } finally {
+        c.lineCap = cap; c.lineJoin = join;
+        c.restore();
+      }
     }
     particles(c, bursts, UNIT); particles(c, vents, UNIT);
   }
@@ -3011,6 +3630,7 @@
       c.translate(p.x, p.y); c.rotate(p.angle);
       c.globalCompositeOperation = 'lighter';
       if (!ship) afterburners(c, p, -33, 3.2, 1.55, true);
+      else if (p.chargeCd > 0) chargeGunship(c, p, true);
       glint(c, p, true);
     } finally {
       run.missiles = missiles; run.nukes = nukes; run.flashT = flash;
@@ -3025,6 +3645,7 @@
     if (!enabled(c)) return;
     const jets = run.jets || EMPTY, fleet = run.fleet || EMPTY, units = run.units || EMPTY;
     const air = run.air || EMPTY, trans = run.transports || EMPTY;
+    const spool = canSpool();
     let anyAdd = trans.length > 0;
     // Pass 1: normal-blend bodies, rotors, props, and banked projections.
     for (let i = 0; i < units.length; ++i) {
@@ -3050,6 +3671,7 @@
     for (let i = 0; i < air.length; ++i) {
       const e = air[i], p = e._anim;
       if (!p || e.k !== 'gunship') continue;
+      p.chargeCd = spool ? chargeClock(e, 'gunship') : 0;
       if (abs(p.bank) > 0.045 && bankedFriendly(c, e, p, true)) {
         // Keep the craft in the list for the subsequent HP and fuel UI.
         savePose(e, p, LATE);
@@ -3112,7 +3734,11 @@
           const e = air[i], p = e._anim;
           if (!p || e.k !== 'gunship') continue;
           c.save();
-          try { local(c, p); c.scale(1, p.scaleY); glint(c, p, true); } finally { c.restore(); }
+          try {
+            local(c, p); c.scale(1, p.scaleY);
+            if (p.chargeCd > 0) chargeGunship(c, p, false);
+            glint(c, p, true);
+          } finally { c.restore(); }
         }
         if (drawJetAdd) {
           for (let i = 0; i < jets.length; ++i) {
@@ -3160,7 +3786,8 @@
     setMaskState, triggerGasMask, stats,
     getTracks: () => tracks, getContrails: () => trails, getWreckTrails: () => wreckTrails,
     getDownwash: () => wash, getMuzzleVents: () => vents, getBursts: () => bursts,
-    getFalls: () => falls, getDeathPose: () => run?.tbD?._anim || null,
+    getFalls: () => falls, getEnergyImpacts: () => energyImpacts,
+    getDeathPose: () => run?.tbD?._anim || null,
     wrapAngle, lerpAngle, dampAngle
   };
 
@@ -3172,9 +3799,16 @@
   fort.on('updateAir', dt => { if (ensure(dt)) air(stepTime(dt)); }, 20);
   fort.on('updateSky', dt => { if (ensure(dt)) sky(stepTime(dt)); }, 20);
   fort.on('update', update, 90);
+  fort.on('energyBeam', onEnergyBeam);
+  fort.on('energyArc', onEnergyArc);
+  fort.on('renderWorldAAA', prepareEnergyLights, -10000);
+  fort.on('drawEnergyBeam', drawEnergyBeam, -10);
+  fort.on('drawEnergyArc', drawEnergyArc, -10);
+  fort.on('drawEnergyBolt', drawEnergyBolt, -10);
   fort.on('drawWorldStart', info => {
     restoreAll();
     worldCanvas = info?.aaa === false;
+    if (worldCanvas) resetEnergyFrame();
   }, -10000);
   // Run last on claim so an earlier override never leaves a pending swap.
   fort.on('drawEnemies', drawEnemies, 10000);
@@ -3189,6 +3823,7 @@
   fort.on('drawPlanesPost', lateAir, 10000);
   fort.on('drawWorldEnd', info => {
     restoreAll();
+    resetEnergyFrame();
     worldCanvas = false;
     if (info?.aaa) return;
     // World effects already ran below fog and world UI in their own layers.

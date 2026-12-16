@@ -14,7 +14,8 @@
  *     - Drives FORT_V2.weather ({ rain, wind:{x,y,str}, wetness, lightning, thunderActive, gasZones })
  *       for ChaosGL2 wet metallic specular reflections & sky illumination
  *     - Scalable Low/Medium/High visuals: multi-depth wind-angled rain streaks, expanding ground
- *       splash ripples, dark rolling cloud-bank vignette, seeded branching cloud-to-ground lightning
+ *       splash ripples, cloud-bank vignette, stepped leaders and forked return strokes
+ *     - Pooled electric sparks, grounded discharge arcs, target links and cooling glass
  *     - Strict Reduced-Motion / Reduced-Flash safety (body.rm / S.set.reduceMotion / S.set.reducedFlash)
  *     - Telegraphed 0.9s ground-static strikes damaging enemies + EMP-stunning drones/robotic walkers
  *  3. Procedural WebAudio DSP (own PRNG, zero Math.random() pollution):
@@ -68,6 +69,8 @@
 
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
   function lerp(a, b, t) { return a + (b - a) * t; }
+  function positive(v) { return Number.isFinite(v) && v > 0; }
+  function hasViewport(v) { return v && positive(v.VW) && positive(v.VH) && positive(v.sc); }
 
   // ==================== MODULE STATE ====================
   let _api = null;
@@ -97,9 +100,21 @@
   const _gasZones = V2.weather.gasZones;
   const _gasShells = [];     // incoming custom gas canisters (EVENTS.gas barrages)
   const _trackedGasEshots = []; // Wave 14+ tagged mortar/MLRS shells watched for impact (APS-safe!)
-  const _telegraphs = [];    // 0.9s ground-static warning rings before lightning bolts
+  const _telegraphs = [];    // 0.9s ground charge + stepped leaders
   const _bolts = [];         // active branching lightning bolts
-  const _scorchGlows = [];   // fading electric ground glow rings after lightning hits
+  const _scorchGlows = [];   // cooling glass and fracture veins
+
+  // Active sparks occupy a dense prefix. Bursts share the same bounded pool.
+  const _strikeSparks = new Array(96);
+  for (let i = 0; i < _strikeSparks.length; i++) {
+    _strikeSparks[i] = { x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 0, color: 0 };
+  }
+  let _sparkCount = 0;
+  const _sparkColors = ['#f5fbff', '#76e4ff', '#ffb354'];
+
+  const _rumbleSound = { lp: 340, rate: 0.85, bus: 'big', send: 0.7 };
+  const _sheetSound = { lp: 420, rate: 0.9, delay: 0.28, bus: 'big', send: 0.72 };
+  const _trailingSound = { lp: 300, rate: 0.82, bus: 'big', send: 0.78 };
 
   // Preallocated splash ripple pool (zero GC during heavy storms)
   const MAX_SPLASHES = 64;
@@ -725,7 +740,7 @@
 
   function getGlowSprites() {
     if (_glowSprites) return _glowSprites;
-    if (typeof document === 'undefined') return null;
+    if (typeof document === 'undefined' || !document.createElement) return null;
     _glowSprites = {
       gasBase: _bakeRadialSprite(128, [
         [0, 'rgba(156,236,78,0.40)'],
@@ -737,10 +752,40 @@
         [0.6, 'rgba(88,174,255,0.26)'],
         [1, 'rgba(40,100,220,0)']
       ]),
+      violetGlow: _bakeRadialSprite(128, [
+        [0, 'rgba(110,162,255,0.64)'],
+        [0.38, 'rgba(84,84,239,0.44)'],
+        [0.72, 'rgba(102,58,220,0.24)'],
+        [1, 'rgba(67,40,190,0)']
+      ]),
       boltBloom: _bakeRadialSprite(128, [
-        [0, 'rgba(235,248,255,0.85)'],
-        [0.35, 'rgba(128,204,255,0.45)'],
-        [1, 'rgba(60,120,255,0)']
+        [0, 'rgba(195,238,255,0.92)'],
+        [0.16, 'rgba(114,171,255,0.70)'],
+        [0.54, 'rgba(82,102,255,0.32)'],
+        [1, 'rgba(76,52,209,0)']
+      ]),
+      plasmaCore: _bakeRadialSprite(128, [
+        [0, '#f8fdff'],
+        [0.06, 'rgba(200,251,255,0.98)'],
+        [0.18, 'rgba(73,222,255,0.80)'],
+        [0.39, 'rgba(58,121,255,0.40)'],
+        [0.7, 'rgba(79,59,223,0.18)'],
+        [1, 'rgba(52,38,168,0)']
+      ]),
+      shockHalo: _bakeRadialSprite(128, [
+        [0, 'rgba(66,47,190,0)'],
+        [0.65, 'rgba(92,65,249,0)'],
+        [0.82, 'rgba(109,98,255,0.22)'],
+        [0.90, 'rgba(99,216,255,0.48)'],
+        [1, 'rgba(70,152,255,0)']
+      ]),
+      fulgurite: _bakeRadialSprite(96, [
+        [0, 'rgba(255,216,134,0.94)'],
+        [0.16, 'rgba(255,142,52,0.74)'],
+        [0.38, 'rgba(219,81,36,0.35)'],
+        [0.54, 'rgba(104,116,211,0.16)'],
+        [0.65, 'rgba(55,207,255,0.26)'],
+        [1, 'rgba(58,99,207,0)']
       ])
     };
     return _glowSprites;
@@ -1532,109 +1577,269 @@
     return _ptOut;
   }
 
+  // XY pairs, subdivided in place. A signed first displacement gives each fork
+  // a long bend under the finer breaks. Only powers of two are used for segments.
+  function lightningPath(x0, y0, x1, y1, segments, seed, amplitude, bend = 0) {
+    const path = new Float64Array(2 * (segments + 1));
+    path[0] = x0;
+    path[1] = y0;
+    path[segments * 2] = x1;
+    path[segments * 2 + 1] = y1;
+    for (let step = segments; step >= 2; step >>= 1) {
+      for (let mid = step; mid < segments * 2; mid += step * 2) {
+        const a = mid - step, b = mid + step;
+        const dx = path[b] - path[a], dy = path[b + 1] - path[a + 1];
+        const len = Math.hypot(dx, dy) || 1;
+        const off = (hash2(seed, mid) * 2 - 1) * amplitude + bend;
+        path[mid] = path[a] + dx * 0.5 - dy / len * off;
+        path[mid + 1] = path[a + 1] + dy * 0.5 + dx / len * off;
+      }
+      bend = 0;
+      amplitude *= 0.61;
+    }
+    return path;
+  }
+
+  function buildBoltGeometry(tx, ty, seed) {
+    const viewH = hasViewport(_api) ? _api.VH / _api.sc : 560;
+    const camY = _api && _api.G && _api.G.camY;
+    const deckY = (Number.isFinite(camY) ? camY : 0) - viewH * 0.49;
+    const span = Math.max(165, ty - deckY);
+    const startX = tx - _windObj.x * Math.min(95, span * 0.18) + (hash2(seed, 1) - 0.5) * 96;
+    const main = lightningPath(startX, ty - span, tx, ty, 32, seed, Math.min(66, span * 0.16));
+
+    // Even junction indices stay pinned when the leader's finer steps quiver.
+    const branches = [], roots = [], twigs = [];
+    const count = 4 + (hash2(seed, 99) < 0.5 ? 1 : 0);
+    const firstSide = hash2(seed, 97) < 0.5 ? 1 : -1;
+    for (let i = 0; i < count; i++) {
+      const s = seed + 251 * (i + 1);
+      const root = 4 + 2 * Math.round(i * 9 / (count - 1)) + (hash2(s, 1) < 0.4 ? 2 : 0);
+      const x = main[2 * root], y = main[2 * root + 1];
+      const side = i % 2 ? -firstSide : firstSide;
+      const angle = (20 + 35 * hash2(s, 2)) * PI / 180;
+      const len = Math.min(73 + hash2(s, 3) * 92, Math.max(34, (ty - y) * 0.94));
+      const fx = x + side * len * Math.sin(angle), fy = y + len * Math.cos(angle);
+      const fork = lightningPath(x, y, fx, fy, 8, s, len * 0.15, -side * len * 0.078);
+      roots.push(root);
+      branches.push(fork);
+
+      // Two capillaries per fork, splitting at the shoulder and near the tip.
+      for (let j = 0; j < 2; j++) {
+        const p = 2 * (2 + j * 3 + (hash2(s, j + 31) < 0.5 ? 1 : 0));
+        const a = angle + (j ? -0.62 : 0.55) + (hash2(s, j + 33) - 0.5) * 0.4;
+        const l = len * (0.22 + 0.24 * hash2(s, j + 35));
+        twigs.push(lightningPath(fork[p], fork[p + 1],
+          fork[p] + side * l * Math.sin(a), fork[p + 1] + l * Math.cos(a),
+          4, s + 41 + j, l * 0.19));
+      }
+    }
+
+    // The second stroke can take a different route through the lower channel.
+    const altBranch = lightningPath(main[38], main[39], tx, ty, 16, seed + 917,
+      Math.min(26, span * 0.06), firstSide * Math.min(42, span * 0.093));
+    return { main, branches, roots, twigs, altBranch };
+  }
+
+  // Preserve the public main/branches point lists. Store the half-width normal
+  // on each point so all three spectral passes can share the same tapered edge.
+  function taperChannel(path, seed, trunk) {
+    const last = path.length - 2;
+    const points = [];
+    for (let i = 0; i <= last; i += 2) {
+      const a = Math.max(0, i - 2), b = Math.min(last, i + 2);
+      const dx = path[b] - path[a], dy = path[b + 1] - path[a + 1];
+      const t = i / last;
+      const w = trunk
+        ? 0.71 + 0.29 * hash2(seed, i) + 0.45 * Math.pow(1 - t, 6) + 0.36 * Math.pow(t, 9)
+        : lerp(0.55, 0.22, t);
+      const f = 0.5 * w / (Math.hypot(dx, dy) || 1);
+      points.push({ x: path[i], y: path[i + 1], w, nx: -dy * f, ny: dx * f });
+    }
+    return points;
+  }
+
+  // The same anchored branch construction serves rising streamers and surface arcs.
+  function forkedArc(x, y, tx, ty, seed) {
+    const len = Math.hypot(tx - x, ty - y);
+    const path = lightningPath(x, y, tx, ty, 8, seed, len * 0.16);
+    const side = hash2(seed, 31) < 0.5 ? -1 : 1;
+    const angle = Math.atan2(ty - y, tx - x) + side * (0.45 + hash2(seed, 33) * 0.65);
+    const reach = len * (0.24 + hash2(seed, 35) * 0.18);
+    const fork = lightningPath(path[8], path[9], path[8] + reach * Math.cos(angle),
+      path[9] + reach * Math.sin(angle), 4, seed + 79, reach * 0.18);
+    return { path, fork };
+  }
+
   function queueLightningTelegraph(x, y, dur) {
+    const tx = Number.isFinite(x) ? x : 90;
+    const ty = Number.isFinite(y) ? y : -45;
+    const seed = (hR() * 1e6) | 0;
+    // Strike down the exact path the player saw forming, even if wind/camera moved.
+    const leader = buildBoltGeometry(tx, ty, seed);
+    let junction = 28;
+    while (junction > 22 && ty - leader.main[junction * 2 + 1] < 54) junction -= 2;
+    const streamers = [forkedArc(tx, ty, leader.main[junction * 2], leader.main[junction * 2 + 1], seed + 57)];
+    const count = 3 + Math.floor(3 * hash2(seed, 81));
+    for (let i = 1; i < count; i++) {
+      const side = i % 2 ? -1 : 1;
+      const reach = 23 + 35 * hash2(seed, 83 + i);
+      streamers.push(forkedArc(tx, ty, tx + side * (9 + 30 * hash2(seed, 88 + i)),
+        ty - reach, seed + 97 * i));
+    }
+    const motes = new Float32Array(16 * 3);
+    for (let i = 0; i < motes.length; i += 3) {
+      const filament = i % 12 === 0;
+      motes[i] = TAU * i / motes.length + hash2(seed + 7, i) * 0.44;
+      motes[i + 1] = filament ? 0.27 + hash2(seed + 9, i) * 0.17 : 0.48 + hash2(seed + 9, i) * 0.51;
+      motes[i + 2] = filament ? 4.2 + hash2(seed + 11, i) * 0.65 : 3.5 + hash2(seed + 11, i) * 4.5;
+    }
     const tg = {
-      x: Number.isFinite(x) ? x : 90,
-      y: Number.isFinite(y) ? y : -45,
-      t: 0,
-      dur: dur > 0 ? dur : TELEGRAPH_DUR,
-      r: STRIKE_DMG_R,
-      empR: STRIKE_EMP_R,
-      seed: (hR() * 1e6) | 0
+      x: tx, y: ty, t: 0,
+      dur: positive(dur) ? dur : TELEGRAPH_DUR,
+      r: STRIKE_DMG_R, empR: STRIKE_EMP_R, seed,
+      leader, junction, streamers, motes,
+      leaderForks: hash2(seed, 94) < 0.5 ? 2 : 3
     };
     _telegraphs.push(tg);
     HazardAudio.play('static_charge', 0.28, tg.x, tg.y, { gap: 0.2, send: 0.25 });
     return tg;
   }
 
-  function buildBoltGeometry(tx, ty, seed) {
-    const viewH = (_api && _api.VH && _api.sc) ? (_api.VH / _api.sc) : 560;
-    const startY = ty - Math.max(260, viewH * 0.78);
-    const startX = tx - _windObj.x * 95 + (hash2(seed, 1) - 0.5) * 110;
-
-    // Seeded midpoint-displacement primary trunk
-    let pts = [{ x: startX, y: startY }, { x: tx, y: ty }];
-    let amp = 46;
-    for (let iter = 0; iter < 4; iter++) {
-      const next = [pts[0]];
-      for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i], b = pts[i + 1];
-        const mx = (a.x + b.x) * 0.5;
-        const my = (a.y + b.y) * 0.5;
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const len = Math.hypot(dx, dy) || 1;
-        const nx = -dy / len, ny = dx / len;
-        const off = (hash2(seed + iter * 31, i * 17 + 3) - 0.5) * 2 * amp;
-        next.push({ x: mx + nx * off, y: my + ny * off });
-        next.push(b);
-      }
-      pts = next;
-      amp *= 0.54;
+  function emitStrikeSparks(x, y, seed, emp) {
+    const count = emp ? 4 + Math.floor(hash2(seed, 61) * 3) : 18 + Math.floor(hash2(seed, 61) * 11);
+    for (let i = 0; i < count && _sparkCount < _strikeSparks.length; i++) {
+      const sp = _strikeSparks[_sparkCount++];
+      const a = TAU * (i + hash2(seed, 4 * i)) / count;
+      const speed = (emp ? 123 : 267) * (0.68 + hash2(seed, 4 * i + 1));
+      sp.x = x;
+      sp.y = y;
+      sp.vx = Math.cos(a) * speed;
+      sp.vy = Math.sin(a) * speed * 0.78 - speed * 0.32;
+      sp.color = i % 3;
+      sp.life = sp.maxLife = (emp ? 0.17 : 0.27) + 0.19 * hash2(seed, 4 * i + 2)
+        + (sp.color === 2 ? 0.13 : 0);
     }
-
-    // Generate 3–4 realistic downward-forking secondary branches
-    const branches = [];
-    const nBranches = 3 + ((hash2(seed, 99) * 2) | 0);
-    for (let b = 0; b < nBranches; b++) {
-      const idx = Math.max(2, Math.min(pts.length - 4, Math.floor((0.2 + b * 0.19) * pts.length)));
-      const orig = pts[idx];
-      const side = (b % 2 === 0 ? 1 : -1) * (hash2(seed, b + 51) > 0.25 ? 1 : -1);
-      const bLen = 48 + hash2(seed, b + 71) * 76;
-      const bPts = [{ x: orig.x, y: orig.y }];
-      let cx = orig.x, cy = orig.y;
-      const segs = 4;
-      for (let s = 1; s <= segs; s++) {
-        const frac = s / segs;
-        cx += side * (bLen / segs) * (0.55 + hash2(seed + b * 13, s * 7) * 0.75);
-        cy += (bLen / segs) * (0.72 + hash2(seed + b * 19, s * 11) * 0.55);
-        bPts.push({ x: cx, y: cy, w: 1 - frac * 0.6 });
-      }
-      branches.push(bPts);
-    }
-
-    return { main: pts, branches };
   }
 
-  function executeLightningStrike(x, y, seed) {
+  function stepStrikeSparks(dt) {
+    const drag = Math.exp(-3.5 * dt);
+    for (let i = _sparkCount - 1; i >= 0; i--) {
+      const sp = _strikeSparks[i];
+      sp.life -= dt;
+      if (sp.life <= 0) {
+        _strikeSparks[i] = _strikeSparks[--_sparkCount];
+        _strikeSparks[_sparkCount] = sp;
+        continue;
+      }
+      sp.vx *= drag;
+      sp.vy = sp.vy * drag + (sp.color === 2 ? 480 : 310) * dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+    }
+  }
+
+  function buildGroundImpact(b) {
+    const count = 4 + Math.floor(hash2(b.seed, 102) * 3);
+    const rotation = TAU * hash2(b.seed, 103);
+    for (let i = 0; i < count; i++) {
+      const seed = b.seed + i * 37;
+      const a = rotation + TAU * (i + 0.52 * hash2(seed, 104)) / count;
+      const r = 32 + 40 * hash2(seed, 105);
+      b.groundArcs.push(forkedArc(b.x, b.y, b.x + r * Math.cos(a), b.y + r * Math.sin(a), seed));
+    }
+    for (let i = 0; i < b.rays.length; i += 2) {
+      const a = rotation + TAU * (i + 0.7 * hash2(b.seed + 11, i)) / b.rays.length;
+      const r = (i % 6 ? 18 : 36) + 15 * hash2(b.seed + 12, i);
+      b.rays[i] = Math.cos(a) * r;
+      b.rays[i + 1] = Math.sin(a) * r;
+    }
+    // The inner lengths of the actual discharge tracks remain in the glass.
+    _scorchGlows.push({ x: b.x, y: b.y, life: 2.6, maxLife: 2.6, r: STRIKE_DMG_R * 0.65,
+      veins: b.groundArcs, phase: rotation });
+    if (!isReducedMotion()) emitStrikeSparks(b.x, b.y, b.seed, false);
+  }
+
+  function recordStrikeTarget(b, e, empIndex) {
+    if (!Number.isFinite(e.x) || !Number.isFinite(e.y)) return;
+    const emp = empIndex > 0;
+    // A local spark burst can still fit after all eight long EMP links are in use.
+    if (emp && _strikeSparks.length - _sparkCount >= 4 && !isReducedMotion()) {
+      emitStrikeSparks(e.x, e.y, b.seed + 630 + empIndex, true);
+    }
+    const list = emp ? b.empLinks : b.hitTargets;
+    if (list.length >= (emp ? 8 : 6)) return;
+    // An enemy can be in both lists. Draw and light it only once.
+    if (emp) {
+      for (let i = 0; i < b.hitTargets.length; i++) {
+        const hit = b.hitTargets[i];
+        if (hit.entity === e) {
+          hit.emp = true;
+          list.push(hit);
+          return;
+        }
+      }
+    }
+    const seed = b.seed + 173 * (b.targets.length + 1);
+    const r = clamp(Number.isFinite(e.r) ? e.r : 8, 6, 34) + 2;
+    const d = Math.hypot(e.x - b.x, e.y - b.y);
+    const cage = new Float32Array(28);
+    for (let i = 0; i < cage.length; i += 2) {
+      const a = TAU * i / cage.length;
+      const radius = r * (0.78 + 0.44 * hash2(seed, i));
+      cage[i] = Math.cos(a) * radius;
+      cage[i + 1] = Math.sin(a) * radius;
+    }
+    const arc = lightningPath(b.x, b.y, e.x + (d < 1 ? r : 0), e.y, 8, seed, clamp(d * 0.22, 3, 14));
+    const target = { x: e.x, y: e.y, r, entity: e, emp, cage, arc };
+    list.push(target);
+    b.targets.push(target);
+  }
+
+  function executeLightningStrike(x, y, seed, leader) {
     const G = _api && _api.G;
     const rf = isReducedFlash();
-    const geom = buildBoltGeometry(x, y, seed || ((hR() * 1e6) | 0));
+    if (!Number.isFinite(x)) x = 90;
+    if (!Number.isFinite(y)) y = -45;
+    seed = (seed || ((hR() * 1e6) | 0)) | 0;
+    const geom = leader || buildBoltGeometry(x, y, seed);
     const bolt = {
       id: _nextBoltId++,
-      x,
-      y,
-      main: geom.main,
-      branches: geom.branches,
+      x, y, seed,
+      main: taperChannel(geom.main, seed, true),
+      branches: [],
+      twigs: geom.twigs,
+      altBranch: geom.altBranch,
+      groundArcs: [],
+      rays: new Float32Array(24),
       life: rf ? 0.34 : 0.48,
       maxLife: rf ? 0.34 : 0.48,
       restrike: !rf && hR() < 0.65,
+      targets: [],
+      hitTargets: [],
       empLinks: []
     };
+    for (let i = 0; i < geom.branches.length; i++) {
+      bolt.branches.push(taperChannel(geom.branches[i], seed, false));
+    }
+    bolt.bands = bakeChannelBands(bolt);
 
     // Sky flash spike (strictly softened when Reduced Flash / Reduced Motion is on)
     _storm.lightning = Math.max(_storm.lightning, rf ? 0.13 : 1.0);
     _storm.lastBoltX = x;
     _storm.lastBoltY = y;
 
-    // Ground crater, sparks & shockwave
+    // Keep the persistent decal and camera kick. The bolt owns its transient FX.
     if (_api) {
       if (_api.decal) _api.decal(x, y, 'scorch', 22);
-      if (_api.spark) _api.spark(x, y, rf ? 10 : 22, 165, ['#ffffff', '#cfeaff', '#70c4ff'], 0.48, 1.8);
-      if (_api.ring) {
-        _api.ring(x, y, STRIKE_DMG_R, 0.45, '150,218,255', 3.5);
-        _api.ring(x, y, STRIKE_EMP_R * 0.78, 0.55, '110,190,255', 1.8);
-      }
-      if (_api.light) _api.light(x, y, 165, '160,218,255', rf ? 0.25 : 0.55);
       if (!rf && _api.shake && _api.S && _api.S.set && _api.S.set.shake) _api.shake(5.5);
     }
+    buildGroundImpact(bolt);
 
     // AAA WebGL2 shockwave distortion
     if (!rf && V2.chaosgl2 && typeof V2.chaosgl2.submitShockwave === 'function') {
       try { V2.chaosgl2.submitShockwave(x, y, 72, 0.48); } catch (_) {}
     }
-
-    // Residual scorch/static ground glow
-    _scorchGlows.push({ x, y, life: 1.4, maxLife: 1.4, r: STRIKE_DMG_R * 0.65 });
 
     // Gameplay impact: damage enemies & EMP-stun drones/robotic walkers (NEVER damages fort!)
     if (G && _api) {
@@ -1649,6 +1854,7 @@
           const d = Math.hypot(e.x - x, e.y - y);
           if (d <= STRIKE_DMG_R + (e.r || 8)) {
             const dmg = e.boss || e.tb ? Math.min(baseDmg, (e.max || baseDmg) * 0.12) : baseDmg;
+            recordStrikeTarget(bolt, e, 0);
             if (_api.hurtEnemy) _api.hurtEnemy(e, dmg, false);
           }
           // EMP-stun robotic walkers & mech theater bosses
@@ -1656,7 +1862,7 @@
           if (!e.dead && isRobotic && d <= STRIKE_EMP_R + (e.r || 8)) {
             e.stun = Math.max(e.stun || 0, e.tb ? 1.2 : STRIKE_EMP_DUR);
             empCount++;
-            if (bolt.empLinks.length < 8) bolt.empLinks.push({ x: e.x, y: e.y });
+            recordStrikeTarget(bolt, e, empCount);
           }
         }
       }
@@ -1668,12 +1874,13 @@
           const d = Math.hypot(e.x - x, e.y - y);
           if (d <= STRIKE_DMG_R + (e.r || 8)) {
             const dmg = e.type === 'airboss' || e.tb ? Math.min(baseDmg, (e.max || baseDmg) * 0.1) : baseDmg * 0.85;
+            recordStrikeTarget(bolt, e, 0);
             if (_api.hurtEnemy) _api.hurtEnemy(e, dmg, false);
           }
           if (!e.dead && e.type === 'drone' && d <= STRIKE_EMP_R + (e.r || 6)) {
             e.stun = Math.max(e.stun || 0, STRIKE_EMP_DUR);
             empCount++;
-            if (bolt.empLinks.length < 8) bolt.empLinks.push({ x: e.x, y: e.y });
+            recordStrikeTarget(bolt, e, empCount);
           }
         }
       }
@@ -1693,6 +1900,12 @@
     return bolt;
   }
 
+  // Drop an expired record without splice's result array. Preserve strike order.
+  function removeStormRecord(list, i) {
+    for (let j = i + 1; j < list.length; j++) list[j - 1] = list[j];
+    list.pop();
+  }
+
   function stepStormDirector(dt) {
     const G = _api && _api.G;
     _storm.gustPhase += dt * (1.1 + _storm.rain * 1.4);
@@ -1708,20 +1921,21 @@
       const tg = _telegraphs[i];
       tg.t += dt;
       if (tg.t >= tg.dur) {
-        _telegraphs.splice(i, 1);
-        executeLightningStrike(tg.x, tg.y, tg.seed);
+        removeStormRecord(_telegraphs, i);
+        executeLightningStrike(tg.x, tg.y, tg.seed, tg.leader);
       }
     }
 
     // 3. Step active bolts & scorch glows
     for (let i = _bolts.length - 1; i >= 0; i--) {
       _bolts[i].life -= dt;
-      if (_bolts[i].life <= 0) _bolts.splice(i, 1);
+      if (_bolts[i].life <= 0) removeStormRecord(_bolts, i);
     }
     for (let i = _scorchGlows.length - 1; i >= 0; i--) {
       _scorchGlows[i].life -= dt;
-      if (_scorchGlows[i].life <= 0) _scorchGlows.splice(i, 1);
+      if (_scorchGlows[i].life <= 0) removeStormRecord(_scorchGlows, i);
     }
+    if (_sparkCount) stepStrikeSparks(dt);
 
     // 4. Lifecycle phase transitions
     if (_storm.phase === 'clear') {
@@ -1807,32 +2021,32 @@
       if (_storm.rumbleT <= 0) {
         _storm.rumbleT = 5.5 + hR() * 4.5;
         if (!isReducedFlash()) _storm.lightning = Math.max(_storm.lightning, 0.24);
-        HazardAudio.play('thunder', 0.36, (hR() - 0.5) * 400, -240, { lp: 340, rate: 0.85, bus: 'big', send: 0.7 });
+        HazardAudio.play('thunder', 0.36, (hR() - 0.5) * 400, -240, _rumbleSound);
       }
     } else if (_storm.phase === 'peak') {
       _storm.strikeT -= dt;
       if (_storm.strikeT <= 0 && _telegraphs.length < 2) {
         _storm.strikeT = (_storm.eventDriven ? 3.8 : 5.4) + hR() * 2.8;
-        const [tx, ty] = pickLightningTarget();
-        queueLightningTelegraph(tx, ty, TELEGRAPH_DUR);
+        const pt = pickLightningTarget();
+        queueLightningTelegraph(pt[0], pt[1], TELEGRAPH_DUR);
       }
       _storm.sheetT -= dt;
       if (_storm.sheetT <= 0) {
         _storm.sheetT = 4.2 + hR() * 4.5;
         _storm.lightning = Math.max(_storm.lightning, isReducedFlash() ? 0.09 : 0.42);
-        HazardAudio.play('thunder', 0.32, (hR() - 0.5) * 500, -280, { lp: 420, rate: 0.9, delay: 0.28, bus: 'big', send: 0.72 });
+        HazardAudio.play('thunder', 0.32, (hR() - 0.5) * 500, -280, _sheetSound);
       }
     } else if (_storm.phase === 'trailing') {
       _storm.sheetT -= dt;
       if (_storm.sheetT <= 0) {
         _storm.sheetT = 6.5 + hR() * 4.0;
         if (!isReducedFlash()) _storm.lightning = Math.max(_storm.lightning, 0.18);
-        HazardAudio.play('thunder', 0.22, (hR() - 0.5) * 450, -300, { lp: 300, rate: 0.82, bus: 'big', send: 0.78 });
+        HazardAudio.play('thunder', 0.22, (hR() - 0.5) * 450, -300, _trailingSound);
       }
     }
 
     // 7. Ground splash ripple pool (dynamically scaled under heavy combat load)
-    if (_storm.rain > 0.14 && _api && _api.VW && _api.sc) {
+    if (_storm.rain > 0.14 && hasViewport(_api)) {
       const tier = _api.GFX ? _api.GFX.tier : 1;
       const aq = (_api.AQ && _api.AQ.q) || 1;
       const loadK = combatFxScale();
@@ -1936,34 +2150,72 @@
   }
 
   // ==================== AAA WEBGL2 DYNAMIC LIGHT SUBMISSION ====================
-  // Runs at priority -10 before chaosgl2's renderWorldAAA (priority 0), always returning false!
-  // Budget-capped (<= 10 hazard lights) so heavy waves never saturate GPU fragment lighting.
+  // Remaining life runs from 1 to 0. All local lighting and the visible channel
+  // follow the same return stroke, cooling dip and optional second discharge.
+  function restrikePulse(k) {
+    if (k <= 0.26 || k >= 0.44) return 0;
+    return k > 0.39 ? (0.44 - k) / 0.05 : (k - 0.26) / 0.13;
+  }
+
+  function boltPower(b, k, rf) {
+    if (rf) return 0.55 * k;
+    if (!b.restrike) return k * (0.58 + 0.42 * k);
+    if (k >= 0.58) return 0.64 + 0.36 * (k - 0.58) / 0.42;
+    if (k >= 0.44) return 0.09 + 0.55 * (k - 0.44) / 0.14;
+    if (k >= 0.26) return 0.09 + 0.11 * (0.44 - k) / 0.18 + 0.81 * restrikePulse(k);
+    return 0.2 * k / 0.26;
+  }
+
+  function targetX(t) { return !t.entity.dead && Number.isFinite(t.entity.x) ? t.entity.x : t.x; }
+  function targetY(t) { return !t.entity.dead && Number.isFinite(t.entity.y) ? t.entity.y : t.y; }
+
+  // Runs before ChaosGL2 harvests lights. Spend the budget across all strikes
+  // in priority order, so a dense group of targets cannot starve a second bolt.
   function pushAAALights() {
     const cgl2 = V2.chaosgl2;
     if (!cgl2 || typeof cgl2.submitLight !== 'function') return false;
-    let budget = 10;
-
-    // 1. Active lightning bolt impact illumination (highest visual priority)
+    let budget = 12;
     const rf = isReducedFlash();
-    for (let i = 0; i < _bolts.length && budget > 0; i++) {
+
+    for (let i = _bolts.length - 1; i >= 0 && budget; i--) {
       const b = _bolts[i];
-      const k = clamp(b.life / b.maxLife, 0, 1);
-      const inten = (rf ? 1.4 : 4.2) * k;
-      cgl2.submitLight(b.x, b.y, 260, 0.72, 0.92, 1.45, inten, 0, 0, -2, 42);
+      const power = boltPower(b, clamp(b.life / b.maxLife, 0, 1), rf);
+      cgl2.submitLight(b.x, b.y, 156, 0.52, 0.89, 1.18, (rf ? 2.0 : 3.65) * power, 0, 0, -2, 22);
+      budget--;
+    }
+    for (let i = _bolts.length - 1; i >= 0 && budget; i--) {
+      const b = _bolts[i];
+      const power = boltPower(b, clamp(b.life / b.maxLife, 0, 1), rf);
+      cgl2.submitLight(b.main[24].x, b.y - 58, 340, 0.29, 0.32, 1.08, 1.42 * power, 0, 0, -2, 95);
       budget--;
     }
 
-    // 2. Telegraphed lightning static charge glow
-    for (let i = 0; i < _telegraphs.length && budget > 0; i++) {
+    let flashes = 0;
+    for (let i = _bolts.length - 1; i >= 0 && budget && flashes < 3; i--) {
+      const b = _bolts[i];
+      const fade = 1 - (b.maxLife - b.life) / 0.22;
+      if (fade <= 0) continue;
+      for (let j = 0; j < b.targets.length && budget && flashes < 3; j++) {
+        const t = b.targets[j];
+        cgl2.submitLight(targetX(t), targetY(t), 47 + t.r, 0.24, 0.83, 1.12,
+          (rf ? 0.46 : 1.62) * fade, 0, 0, -2, 15);
+        flashes++;
+        budget--;
+      }
+    }
+
+    for (let i = 0; i < _telegraphs.length && budget; i++) {
       const tg = _telegraphs[i];
       const k = clamp(tg.t / tg.dur, 0, 1);
-      cgl2.submitLight(tg.x, tg.y, 75 + k * 45, 0.42, 0.82, 1.35, 0.9 + k * 1.4, 0, 0, -2, 18);
+      const lock = Math.max(0, (k - 0.68) / 0.32);
+      const pulse = rf ? 0.58 : 0.93 + 0.07 * Math.sin(8 * k + 15 * k * k);
+      cgl2.submitLight(tg.x, tg.y, 70 + 32 * k, 0.42, 0.33 + 0.42 * k, 1.16,
+        (0.34 + 0.72 * k + 0.97 * lock) * pulse, 0, 0, -2, 18);
       budget--;
     }
 
-    // 3. Toxic emerald-yellow point light per active gas cloud (capped <= 6)
     let gasLights = 0;
-    for (let i = 0; i < _gasZones.length && budget > 0 && gasLights < 6; i++) {
+    for (let i = 0; i < _gasZones.length && budget && gasLights < 6; i++) {
       const z = _gasZones[i];
       if (z.alpha <= 0.08) continue;
       cgl2.submitLight(z.x, z.y, z.r * 1.65, 0.55, 1.25, 0.28, 1.35 * z.alpha, 0, 0, -2, 22);
@@ -1971,14 +2223,14 @@
       budget--;
     }
 
-    // 4. Residual electric scorch glow
-    for (let i = 0; i < _scorchGlows.length && budget > 0; i++) {
+    for (let i = _scorchGlows.length - 1; i >= 0 && budget; i--) {
       const g = _scorchGlows[i];
       const k = clamp(g.life / g.maxLife, 0, 1);
-      cgl2.submitLight(g.x, g.y, 68, 0.45, 0.8, 1.25, 0.9 * k, 0, 0, -2, 12);
+      const heat = k * Math.min(1, (g.maxLife - g.life) * 2.5);
+      if (heat < 0.02) continue;
+      cgl2.submitLight(g.x, g.y, 52, 1.04, 0.46, 0.26 + 0.55 * k, 0.72 * heat, 0, 0, -2, 10);
       budget--;
     }
-
     return false;
   }
 
@@ -2262,157 +2514,375 @@
     }
   }
 
-  function drawLightningTelegraphs(ctx, time, px) {
-    if (!_telegraphs.length && !_scorchGlows.length) return;
-    const rm = isReducedMotion();
-    const glows = getGlowSprites();
-    const elecGlow = glows ? glows.elecFloor : null;
-
-    // Residual electric plasma ground glow after strike (cached sprite blit, ZERO gradients!)
-    if (elecGlow && _scorchGlows.length) {
-      ctx.save();
-      for (let i = 0; i < _scorchGlows.length; i++) {
-        const g = _scorchGlows[i];
-        const k = clamp(g.life / g.maxLife, 0, 1);
-        ctx.globalAlpha = 0.85 * k;
-        ctx.drawImage(elecGlow, g.x - g.r, g.y - g.r, g.r * 2, g.r * 2);
-      }
-      ctx.restore();
-    }
-
-    // 0.9s telegraphed ground-static warning rings
-    for (let i = 0; i < _telegraphs.length; i++) {
-      const tg = _telegraphs[i];
-      const k = clamp(tg.t / tg.dur, 0, 1);
-      const rOuter = tg.r * (1.18 - 0.22 * k);
-      const rInner = tg.r * (0.2 + 0.72 * k);
-      const pulse = rm ? 0.8 : (0.65 + 0.35 * Math.sin(time * 32 + tg.seed));
-
-      ctx.save();
-      // Charged ozone floor glow (cached sprite)
-      if (elecGlow) {
-        ctx.globalAlpha = 0.6 * k;
-        ctx.drawImage(elecGlow, tg.x - rOuter, tg.y - rOuter, rOuter * 2, rOuter * 2);
-      }
-
-      // Contracting outer warning ring
-      ctx.globalAlpha = 0.75 * pulse;
-      ctx.strokeStyle = '#8ed8ff';
-      ctx.lineWidth = Math.max(1.4, 2.0 * px);
-      _dash2[0] = 6 * px; _dash2[1] = 4 * px;
-      ctx.setLineDash(_dash2);
-      ctx.beginPath();
-      ctx.arc(tg.x, tg.y, rOuter, 0, TAU);
-      ctx.stroke();
-      ctx.setLineDash(_emptyDash);
-
-      // Expanding inner charge ring
-      ctx.globalAlpha = 0.55 + 0.4 * k;
-      ctx.strokeStyle = '#e1f8ff';
-      ctx.lineWidth = Math.max(1.1, 1.5 * px);
-      ctx.beginPath();
-      ctx.arc(tg.x, tg.y, rInner, 0, TAU);
-      ctx.stroke();
-
-      // Snapping ground-static micro-arcs
-      if (!rm) {
-        ctx.globalAlpha = 0.85;
-        ctx.strokeStyle = '#daf4ff';
-        ctx.lineWidth = Math.max(0.9, 1.1 * px);
-        const arcCount = 4 + Math.floor(k * 4);
-        const tStep = Math.floor(time * 24);
-        ctx.beginPath();
-        for (let a = 0; a < arcCount; a++) {
-          const ang = hash2(tg.seed + tStep, a * 7) * TAU;
-          const r0 = rOuter * 0.25;
-          const r1 = rOuter * (0.65 + 0.3 * hash2(tg.seed, a * 13));
-          const midA = ang + (hash2(tg.seed + a, tStep) - 0.5) * 0.45;
-          ctx.moveTo(tg.x + Math.cos(ang) * r0, tg.y + Math.sin(ang) * r0);
-          ctx.lineTo(tg.x + Math.cos(midA) * ((r0 + r1) * 0.5), tg.y + Math.sin(midA) * ((r0 + r1) * 0.5));
-          ctx.lineTo(tg.x + Math.cos(ang) * r1, tg.y + Math.sin(ang) * r1);
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-  }
-
-  function strokePolyline(ctx, pts) {
-    if (!pts || pts.length < 2) return;
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  // Lightning drawing primitives. Re-stroke the current path for its sheath and
+  // core, and keep all sprite tint and falloff in the boot-time cache.
+  function strokeCharge(ctx, color, width, alpha) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.globalAlpha = clamp(alpha, 0, 1);
     ctx.stroke();
   }
 
-  function drawLightningBolts(ctx, px) {
-    if (!_bolts.length) return;
-    const rf = isReducedFlash();
-    const glows = getGlowSprites();
-    const boltBloom = glows ? glows.boltBloom : null;
+  function glow(ctx, sprite, x, y, rx, ry, alpha) {
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.drawImage(sprite, x - rx, y - ry, rx * 2, ry * 2);
+  }
 
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
+  function chargeRing(ctx, x, y, r, color, width, alpha) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    strokeCharge(ctx, color, width, alpha);
+  }
 
-    for (let i = 0; i < _bolts.length; i++) {
-      const b = _bolts[i];
-      const k = clamp(b.life / b.maxLife, 0, 1);
-      // Smooth monotonic fade for Reduced Motion/Flash; crisp natural restrike otherwise
-      let flick = k;
-      if (!rf && b.restrike && k > 0.36 && k < 0.56) {
-        flick = Math.min(1, k * 1.45);
+  // Reveal fractional segments of a baked path. Only the free, odd vertices
+  // quiver, so every root, tip and fork junction stays physically connected.
+  function traceSteps(ctx, path, steps, noise) {
+    if (steps <= 0) return;
+    const last = Math.min(Math.ceil(steps), path.length / 2 - 1);
+    let x = path[0], y = path[1];
+    ctx.moveTo(x, y);
+    for (let i = 1; i <= last; i++) {
+      const jitter = noise && (i & 1) ? (hash2(noise, i) - 0.5) * 3 : 0;
+      const nx = path[2 * i] + jitter, ny = path[2 * i + 1];
+      if (i > steps) {
+        const f = steps - i + 1;
+        ctx.lineTo(lerp(x, nx, f), lerp(y, ny, f));
+      } else {
+        ctx.lineTo(nx, ny);
       }
+      x = nx;
+      y = ny;
+    }
+  }
 
-      // Ground strike illumination bloom (cached sprite blit, ZERO gradients!)
-      if (boltBloom) {
-        const glowR = (rf ? 68 : 112) * (0.75 + 0.35 * flick);
-        ctx.globalAlpha = clamp(0.88 * flick, 0, 0.95);
-        ctx.drawImage(boltBloom, b.x - glowR, b.y - glowR, glowR * 2, glowR * 2);
-      }
+  function traceForkedArc(ctx, arc, steps, noise) {
+    traceSteps(ctx, arc.path, steps, noise);
+    if (steps > 4) traceSteps(ctx, arc.fork, steps - 4, noise);
+  }
 
-      // Pass 1: Wide electric indigo halo
-      ctx.globalAlpha = clamp(0.45 * flick, 0, 1);
-      ctx.strokeStyle = '#60aeff';
-      ctx.lineWidth = Math.max(7, 10 * px);
-      strokePolyline(ctx, b.main);
-      ctx.lineWidth = Math.max(3.5, 5 * px);
-      for (let j = 0; j < b.branches.length; j++) strokePolyline(ctx, b.branches[j]);
+  function drawChargeVortex(ctx, tg, k, px, rm, rf, loadK) {
+    const x = tg.x, y = tg.y;
+    const outer = tg.r * (1.38 - 0.38 * k);
+    const inner = tg.r * (0.82 - 0.69 * k * k);
+    const spin = rm ? 0 : k * (1.5 + 5.4 * k * k);
+    const pulse = rf ? 0.84 : 0.91 + 0.09 * Math.sin(k * (9 + 12 * k));
+    if (_glowSprites) {
+      glow(ctx, _glowSprites.violetGlow, x, y, outer * 1.22, outer * 1.22, 0.46 + 0.43 * k);
+      glow(ctx, _glowSprites.elecFloor, x, y, inner + 12, inner + 12, pulse * (0.34 + 0.66 * k));
+      const focus = 7 + k * 11;
+      glow(ctx, _glowSprites.plasmaCore, x, y, focus, focus, pulse * (0.48 + 0.42 * k));
+    }
 
-      // Pass 2: Bright cyan plasma body
-      ctx.globalAlpha = clamp(0.82 * flick, 0, 1);
-      ctx.strokeStyle = '#b0e4ff';
-      ctx.lineWidth = Math.max(3.2, 4.5 * px);
-      strokePolyline(ctx, b.main);
-      ctx.lineWidth = Math.max(1.8, 2.4 * px);
-      for (let j = 0; j < b.branches.length; j++) strokePolyline(ctx, b.branches[j]);
+    // End the outer boundary at the damage radius. Fit whole dashes around it.
+    const pitch = TAU * outer / 24;
+    _dash2[0] = pitch * 0.57;
+    _dash2[1] = pitch * 0.43;
+    ctx.setLineDash(_dash2);
+    ctx.lineDashOffset = -outer * spin * 0.34;
+    chargeRing(ctx, x, y, outer, '#94caff', Math.max(1.25, 1.6 * px), pulse * (0.64 + 0.33 * k));
+    ctx.setLineDash(_emptyDash);
+    ctx.lineDashOffset = 0;
 
-      // Pass 3: Blazing white-blue core
-      ctx.globalAlpha = clamp(0.96 * flick, 0, 1);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = Math.max(1.5, 2.1 * px);
-      strokePolyline(ctx, b.main);
-      ctx.lineWidth = Math.max(0.9, 1.2 * px);
-      for (let j = 0; j < b.branches.length; j++) strokePolyline(ctx, b.branches[j]);
+    // Three accelerating plasma segments rotate against the boundary.
+    chargeRing(ctx, x, y, inner, '#7668ff', Math.max(3, 4 * px), 0.32 + 0.24 * k);
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const a = i * TAU / 3 - spin;
+      ctx.moveTo(x + Math.cos(a) * inner, y + Math.sin(a) * inner);
+      ctx.arc(x, y, inner, a, a + 1.62 + k * 0.26);
+    }
+    strokeCharge(ctx, '#adf2ff', Math.max(1.1, 1.55 * px), pulse * (0.64 + 0.36 * k));
 
-      // EMP chain arcs to stunned drones/walkers (single batched path)
-      if (b.empLinks && b.empLinks.length) {
-        ctx.globalAlpha = clamp(0.75 * flick, 0, 1);
-        ctx.strokeStyle = '#82e0ff';
-        ctx.lineWidth = Math.max(1.2, 1.6 * px);
-        ctx.beginPath();
-        for (let e = 0; e < b.empLinks.length; e++) {
-          const tgt = b.empLinks[e];
-          const mx = (b.x + tgt.x) * 0.5 + (hash2(b.id, e * 11) - 0.5) * 18;
-          const my = (b.y + tgt.y) * 0.5 + (hash2(b.id + 5, e * 13) - 0.5) * 18;
-          ctx.moveTo(b.x, b.y);
-          ctx.lineTo(mx, my);
-          ctx.lineTo(tgt.x, tgt.y);
+    // Four long ion trails feed the center. Short dust streaks spiral between them.
+    if (!rm) {
+      const motes = tg.motes;
+      const stride = loadK < 0.7 ? 6 : 3;
+      const size = Math.max(1.35, 1.65 * px);
+      ctx.fillStyle = '#dbfbff';
+      ctx.beginPath();
+      for (let i = 0; i < motes.length; i += stride) {
+        const a = motes[i] + motes[i + 2] * k * (0.46 + k);
+        const r = outer * motes[i + 1] * (1 - k * k);
+        const dx = Math.cos(a), dy = Math.sin(a);
+        const hx = x + dx * r, hy = y + dy * r;
+        ctx.moveTo(hx, hy);
+        if (i % 12 === 0) {
+          const tail = outer * (0.94 - k * 0.28);
+          ctx.quadraticCurveTo(hx + (0.41 * dx + 0.62 * dy) * tail,
+            hy + (0.41 * dy - 0.62 * dx) * tail,
+            x + (0.26 * dx + 0.97 * dy) * tail, y + (0.26 * dy - 0.97 * dx) * tail);
+          if (_glowSprites) glow(ctx, _glowSprites.boltBloom, hx, hy, 6, 6, 0.76 * pulse);
+        } else {
+          const tail = r * (0.13 + 0.44 * k);
+          ctx.lineTo(hx + (dy + 0.23 * dx) * tail, hy + (0.23 * dy - dx) * tail);
         }
-        ctx.stroke();
+        ctx.globalAlpha = 0.74 + 0.25 * k;
+        ctx.fillRect(hx - size * 0.5, hy - size * 0.5, size, size);
+      }
+      strokeCharge(ctx, '#91cfff', Math.max(0.8, 1.05 * px), 0.56 + 0.32 * k);
+    }
+  }
+
+  function drawLeaders(ctx, tg, k, px, rf) {
+    const tick = rf ? 0 : tg.seed + Math.floor(tg.t * 22);
+    const rise = (k - 0.25) / 0.75;
+    ctx.beginPath();
+    for (let j = 0; j < tg.streamers.length; j++) {
+      const noise = rf ? 0 : tick + j * 43;
+      const snap = rf ? 1 : 1 - (1 - rise) * hash2(noise, 53) * 0.34;
+      traceForkedArc(ctx, tg.streamers[j], 8 * rise * (0.65 + 0.35 * rise) * snap, noise);
+    }
+    strokeCharge(ctx, '#6859ff', Math.max(2.4, 3.2 * px), 0.45 * rise);
+    strokeCharge(ctx, '#b5efff', Math.max(0.78, 1.1 * px), 0.18 + 0.76 * rise);
+
+    if (k <= 0.68) return;
+    const leader = tg.leader;
+    const lock = (k - 0.68) / 0.32;
+    let end = lock * tg.junction;
+    if (!rf) {
+      const whole = Math.floor(end);
+      end = whole + Math.min(1, (end - whole) * 2.6);
+    }
+    ctx.beginPath();
+    traceSteps(ctx, leader.main, end, tick);
+    for (let i = 0; i < tg.leaderForks; i++) {
+      traceSteps(ctx, leader.branches[i], end - leader.roots[i], rf ? 0 : tick + 91 * i);
+    }
+    strokeCharge(ctx, '#705cff', Math.max(2.5, 3.8 * px), 0.16 + 0.23 * lock);
+    strokeCharge(ctx, '#92caff', Math.max(0.76, px), 0.26 + 0.48 * lock);
+    if (_glowSprites) {
+      glow(ctx, _glowSprites.boltBloom, leader.main[0], leader.main[1], 88, 32, 0.37 * lock);
+    }
+  }
+
+  function drawLightningTelegraphs(ctx, px, loadK) {
+    if (!_telegraphs.length && !_scorchGlows.length) return;
+    const rm = isReducedMotion(), rf = isReducedFlash();
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.setLineDash(_emptyDash);
+
+    for (let i = 0; i < _scorchGlows.length; i++) {
+      const g = _scorchGlows[i];
+      const k = clamp(g.life / g.maxLife, 0, 1);
+      const heat = k * (rf ? 0.72 : 0.89 + 0.08 * Math.sin(g.phase + 17 * g.life));
+      if (_glowSprites) {
+        glow(ctx, _glowSprites.elecFloor, g.x, g.y, g.r, g.r, 0.46 * k * k);
+        glow(ctx, _glowSprites.fulgurite, g.x, g.y, g.r * 0.75, g.r * 0.66, heat);
+      }
+      ctx.beginPath();
+      for (let j = 0; j < g.veins.length; j++) traceSteps(ctx, g.veins[j].path, 3.5, 0);
+      strokeCharge(ctx, '#ffac59', Math.max(0.66, 0.88 * px), heat * 0.83);
+    }
+
+    for (let i = 0; i < _telegraphs.length; i++) {
+      const tg = _telegraphs[i];
+      const k = clamp(tg.t / tg.dur, 0, 1);
+      drawChargeVortex(ctx, tg, k, px, rm, rf, loadK);
+      if (k > 0.25) drawLeaders(ctx, tg, k, px, rf);
+    }
+    ctx.restore();
+  }
+
+  function traceRibbon(ctx, points, width) {
+    const start = points[0];
+    ctx.moveTo(start.x + start.nx * width, start.y + start.ny * width);
+    for (let i = 1; i < points.length; i++) {
+      const p = points[i];
+      ctx.lineTo(p.x + p.nx * width, p.y + p.ny * width);
+    }
+    for (let i = points.length - 1; i >= 0; i--) {
+      const p = points[i];
+      ctx.lineTo(p.x - p.nx * width, p.y - p.ny * width);
+    }
+    ctx.closePath();
+  }
+
+  // Cache the three static silhouettes in native paths once per strike. If zoom
+  // changes mid-stroke, the same point lists can be scaled without a new path.
+  const _bandWidths = [12.5, 5.2, 2.35];
+  function traceChannels(path, b, width) {
+    traceRibbon(path, b.main, width);
+    for (let i = 0; i < b.branches.length; i++) traceRibbon(path, b.branches[i], width);
+  }
+
+  function bakeChannelBands(b) {
+    if (typeof Path2D !== 'function') return null;
+    const unit = Math.max(0.76, 1 / Math.max(0.15, (_api && _api.sc) || 1));
+    const paths = [];
+    for (let i = 0; i < _bandWidths.length; i++) {
+      const path = new Path2D();
+      traceChannels(path, b, _bandWidths[i] * unit);
+      paths.push(path);
+    }
+    return { unit, paths };
+  }
+
+  function fillChannels(ctx, b, index, unit, color, alpha) {
+    ctx.fillStyle = color;
+    ctx.globalAlpha = alpha;
+    if (b.bands && b.bands.unit === unit) {
+      ctx.fill(b.bands.paths[index]);
+    } else {
+      ctx.beginPath();
+      traceChannels(ctx, b, _bandWidths[index] * unit);
+      ctx.fill();
+    }
+  }
+
+  function drawReturnStroke(ctx, b, px, power, second, loadK) {
+    const unit = Math.max(0.76, px);
+    if (_glowSprites) {
+      const top = b.main[0];
+      glow(ctx, _glowSprites.boltBloom, top.x, top.y, 136, 54, 0.93 * power);
+      glow(ctx, _glowSprites.plasmaCore, top.x, top.y, 48, 23, 0.77 * power);
+      if (loadK >= 0.7) {
+        for (let i = 5; i < b.main.length - 1; i += 6) {
+          const p = b.main[i];
+          glow(ctx, _glowSprites.violetGlow, p.x, p.y, 29, 35, 0.43 * power);
+        }
       }
     }
 
+    // A faint, wide scattering layer softens the outside edge of the indigo band.
+    ctx.beginPath();
+    ctx.moveTo(b.main[0].x, b.main[0].y);
+    for (let i = 1; i < b.main.length; i++) ctx.lineTo(b.main[i].x, b.main[i].y);
+    strokeCharge(ctx, '#7553ff', 20 * unit, 0.105 * power);
+
+    ctx.beginPath();
+    for (let i = 0; i < b.twigs.length; i++) traceSteps(ctx, b.twigs[i], 4, 0);
+    strokeCharge(ctx, '#7b68ff', 2.35 * unit, 0.42 * power);
+    strokeCharge(ctx, '#b6eaff', 0.87 * unit, 0.93 * power);
+
+    if (second > 0) {
+      ctx.beginPath();
+      traceSteps(ctx, b.altBranch, 16, 0);
+      strokeCharge(ctx, '#7b68ff', 7.4 * unit, 0.38 * second);
+      strokeCharge(ctx, '#8ee0ff', 3.1 * unit, 0.82 * second);
+      strokeCharge(ctx, '#f5fbff', 1.45 * unit, second);
+    }
+    fillChannels(ctx, b, 0, unit, '#4a7dff', 0.28 * power);
+    fillChannels(ctx, b, 1, unit, '#8ee0ff', 0.76 * power);
+    fillChannels(ctx, b, 2, unit, '#f5fbff', 0.99 * power);
+  }
+
+  function drawSurfaceDischarge(ctx, b, age, power, px, rm, rf) {
+    const wave = clamp(age / 0.39, 0, 1);
+    if (wave < 1 && !rm) {
+      const radius = STRIKE_DMG_R * 1.35 * wave * (2 - wave);
+      const alpha = (1 - wave) * (rf ? 0.36 : 0.91);
+      if (_glowSprites && radius > 1) {
+        glow(ctx, _glowSprites.shockHalo, b.x, b.y, radius * 1.1, radius * 1.1, alpha);
+      }
+      chargeRing(ctx, b.x, b.y, radius, '#91eaff', Math.max(1.15, 1.6 * px), alpha);
+      chargeRing(ctx, b.x, b.y, radius * 0.84, '#947bff', Math.max(0.95, 1.25 * px), alpha * 0.88);
+    }
+
+    ctx.beginPath();
+    const tick = Math.floor(age * 24);
+    for (let j = 0; j < b.groundArcs.length; j++) {
+      const steps = rm ? 8 : Math.min(8, age * (56 + 10 * (j % 3)));
+      traceForkedArc(ctx, b.groundArcs[j], steps, rf ? 0 : b.seed + tick + j * 47);
+    }
+    strokeCharge(ctx, '#7566ff', Math.max(2.8, 3.8 * px), 0.46 * power);
+    strokeCharge(ctx, '#abf5ff', Math.max(0.9, 1.2 * px), 0.96 * power);
+  }
+
+  function drawTargetHits(ctx, b, age, power, px, rm, rf) {
+    if (!b.targets.length) return;
+    const tick = rf ? 0 : Math.floor(age * 21);
+    ctx.beginPath();
+    for (let j = 0; j < b.targets.length; j++) {
+      const t = b.targets[j];
+      const x = targetX(t), y = targetY(t);
+      // Follow a moving body while keeping the other end anchored in the crater.
+      const dx = (x - t.x) / 8, dy = (y - t.y) / 8;
+      ctx.moveTo(b.x, b.y);
+      for (let i = 1; i <= 8; i++) {
+        const snap = rf || i === 8 ? 0 : (hash2(b.seed + j + tick, i) - 0.5) * 3;
+        ctx.lineTo(t.arc[2 * i] + dx * i + snap, t.arc[2 * i + 1] + dy * i);
+      }
+      // Break the cage into small arcing crowns so the body remains legible.
+      for (let i = 0; i < t.cage.length; i += 2) {
+        const cx = x + t.cage[i], cy = y + t.cage[i + 1];
+        if (i === 0 || ((i / 2 + tick) % (t.emp ? 6 : 4)) === 0) ctx.moveTo(cx, cy);
+        else ctx.lineTo(cx, cy);
+      }
+    }
+    strokeCharge(ctx, '#545fff', Math.max(2.6, 3.2 * px), 0.48 * power);
+    strokeCharge(ctx, '#b1f5ff', Math.max(0.9, 1.22 * px), 0.98 * power);
+
+    const splash = 1 - age / 0.22;
+    if (splash <= 0) return;
+    ctx.beginPath();
+    for (let i = 0; i < b.targets.length; i++) {
+      const t = b.targets[i];
+      const x = targetX(t), y = targetY(t);
+      const r = t.r * (rm ? 1.16 : 1.62 - 0.92 * splash);
+      if (_glowSprites) {
+        const radius = t.r + 10;
+        glow(ctx, _glowSprites.boltBloom, x, y, radius, radius, (rf ? 0.22 : 0.59) * splash);
+      }
+      ctx.moveTo(x + r, y);
+      ctx.arc(x, y, r, 0, TAU);
+    }
+    strokeCharge(ctx, '#91eaff', Math.max(1.02, 1.36 * px), (rf ? 0.44 : 0.9) * splash);
+  }
+
+  function drawImpactCore(ctx, b, age, power, px, rf) {
+    const flash = Math.max(0, 1 - age / 0.14);
+    if (_glowSprites) {
+      const r = 36 + power * 28;
+      glow(ctx, _glowSprites.plasmaCore, b.x, b.y, r, r * 0.86, 0.89 * power);
+      glow(ctx, _glowSprites.plasmaCore, b.x, b.y, 19 + 13 * flash, 17 + 9 * flash, power);
+    }
+    if (rf || flash <= 0) return;
+    const scale = 1 - flash * 0.45;
+    ctx.beginPath();
+    for (let i = 0; i < b.rays.length; i += 2) {
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x + b.rays[i] * scale, b.y + b.rays[i + 1] * scale);
+    }
+    strokeCharge(ctx, '#72ccff', Math.max(2.2, 2.75 * px), 0.54 * flash);
+    strokeCharge(ctx, '#f5fbff', Math.max(0.85, 1.1 * px), flash);
+  }
+
+  function drawStrikeSparks(ctx, px, rf) {
+    ctx.lineCap = 'butt';
+    for (let c = 0; c < _sparkColors.length; c++) {
+      ctx.beginPath();
+      for (let i = 0; i < _sparkCount; i++) {
+        const sp = _strikeSparks[i];
+        if (sp.color !== c) continue;
+        const tail = Math.min(sp.maxLife - sp.life, 0.044 * sp.life / sp.maxLife);
+        ctx.moveTo(sp.x - sp.vx * tail, sp.y - sp.vy * tail);
+        ctx.lineTo(sp.x, sp.y);
+      }
+      strokeCharge(ctx, _sparkColors[c], Math.max(0.95, px * (c === 2 ? 1.65 : 1.27)), rf ? 0.43 : 0.96);
+    }
+  }
+
+  function drawLightningBolts(ctx, px, loadK) {
+    if (!_bolts.length && !_sparkCount) return;
+    const rf = isReducedFlash(), rm = isReducedMotion();
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash(_emptyDash);
+    for (let i = 0; i < _bolts.length; i++) {
+      const b = _bolts[i];
+      const age = b.maxLife - b.life;
+      const k = clamp(b.life / b.maxLife, 0, 1);
+      const power = boltPower(b, k, rf);
+      const second = !rf && b.restrike ? restrikePulse(k) : 0;
+      drawSurfaceDischarge(ctx, b, age, power, px, rm, rf);
+      drawTargetHits(ctx, b, age, power, px, rm, rf);
+      drawReturnStroke(ctx, b, px, power, second, loadK);
+      drawImpactCore(ctx, b, age, power, px, rf);
+    }
+    if (_sparkCount && !rm) drawStrikeSparks(ctx, px, rf);
     ctx.restore();
   }
 
@@ -2497,13 +2967,13 @@
       }
     }
 
-    // 2. Lightning sky illumination flash (strictly softened in Reduced Motion / Reduced Flash!)
-    if (lit > 0.005) {
-      const cap = rf ? 0.06 : (info.aaa ? 0.22 : 0.34);
+    // ChaosGL2 already lights wet surfaces. Keep sky fill cool and local FX dominant.
+    if (!rf && lit > 0.005) {
+      const cap = info.aaa ? 0.12 : 0.2;
       const a = clamp(lit * cap, 0, cap);
       if (a > 0.003) {
         ctx.globalAlpha = a;
-        ctx.fillStyle = '#cde8ff';
+        ctx.fillStyle = '#aacaff';
         ctx.fillRect(0, 0, VW, VH);
       }
     }
@@ -2523,6 +2993,7 @@
       !_gasShells.length &&
       !_telegraphs.length &&
       !_bolts.length &&
+      !_sparkCount &&
       !_scorchGlows.length &&
       _counts.masking === 0 &&
       _counts.masked === 0 &&
@@ -2534,24 +3005,24 @@
     }
 
     const ctx = _api.ctx;
-    const time = _api.G.time || 0;
+    const time = Number.isFinite(_api.G.time) ? _api.G.time : 0;
     let di = info;
-    if (!di) {
-      _drawInfoFallback.VW = _api.VW || 800;
-      _drawInfoFallback.VH = _api.VH || 600;
-      _drawInfoFallback.sc = _api.sc || 1;
-      _drawInfoFallback.dpr = _api.dpr || 1;
-      _drawInfoFallback.aaa = false;
+    if (!hasViewport(info) || !positive(info.dpr)) {
       di = _drawInfoFallback;
+      const view = hasViewport(info) ? info : _api;
+      di.VW = positive(view.VW) ? view.VW : 800;
+      di.VH = positive(view.VH) ? view.VH : 600;
+      di.sc = positive(view.sc) ? view.sc : 1;
+      di.dpr = positive(_api.dpr) ? _api.dpr : 1;
+      di.aaa = !!(info && info.aaa);
     }
-    const sc = di.sc || _api.sc || 1;
-    const px = 1 / Math.max(0.15, sc);
+    const px = 1 / Math.max(0.15, di.sc);
     const tier = _api.GFX ? _api.GFX.tier : 1;
     const loadK = combatFxScale();
     syncCachedFonts(px);
 
     // 1. Telegraphed lightning static rings & residual scorch glow
-    drawLightningTelegraphs(ctx, time, px);
+    drawLightningTelegraphs(ctx, px, loadK);
 
     // 2. Incoming gas canisters & Wave 14+ tagged gas shells
     drawGasCanisterOverlays(ctx, time, px);
@@ -2563,7 +3034,7 @@
     drawAllGasMaskIndicators(ctx, px);
 
     // 5. Branching cloud-to-ground lightning bolts
-    drawLightningBolts(ctx, px);
+    drawLightningBolts(ctx, px, loadK);
 
     // 6. Multi-depth wind-angled rain streaks & ground splash ripples
     drawRainAndSplashes(ctx, time, px, tier, di, loadK);
@@ -2579,6 +3050,7 @@
     _trackedGasEshots.length = 0;
     _telegraphs.length = 0;
     _bolts.length = 0;
+    _sparkCount = 0;
     _scorchGlows.length = 0;
     for (let i = 0; i < MAX_SPLASHES; i++) _splashes[i].active = false;
     _splashAcc = 0;
@@ -2637,6 +3109,7 @@
   // ==================== HOOK LISTENERS ====================
   function onBoot(api) {
     _api = api;
+    getGlowSprites();
     registerContent(api);
   }
 
@@ -2671,7 +3144,7 @@
   }
 
   function onPreUpdate(dt) {
-    if (!_api || !_api.G || !_api.running) return;
+    if (!_api || !_api.G || !_api.running || !Number.isFinite(dt) || dt < 0) return;
     stepGasZonesAndShells(dt);
     stepAllGasExposure(dt);
     stepStormDirector(dt);
@@ -2736,7 +3209,7 @@
       V2.weather.thunderActive = true;
       V2.weather.stormPhase = _storm.phase;
       // Seed immediate splash ripples so first frame screenshot shows full storm density
-      if (_api && _api.VW && _api.sc) {
+      if (hasViewport(_api)) {
         const hw = (_api.VW * 0.5) / _api.sc;
         const hh = (_api.VH * 0.5) / _api.sc;
         for (let i = 0; i < 20; i++) {
