@@ -333,8 +333,14 @@
     emit(name) {
       const list = hooks[name];
       if (!list || !list.length) return;
-      const a0 = arguments[1], a1 = arguments[2], a2 = arguments[3], a3 = arguments[4];
       const argc = arguments.length - 1;
+      const a0 = arguments[1], a1 = arguments[2], a2 = arguments[3], a3 = arguments[4],
+        a4 = arguments[5], a5 = arguments[6], a6 = arguments[7], a7 = arguments[8];
+      let rest = null;
+      if (argc > 8) {
+        rest = new Array(argc);
+        for (let k = 0; k < argc; k++) rest[k] = arguments[k + 1];
+      }
       for (let i = 0; i < list.length; i++) {
         try {
           const fn = list[i].fn;
@@ -342,7 +348,12 @@
           else if (argc === 1) fn(a0);
           else if (argc === 2) fn(a0, a1);
           else if (argc === 3) fn(a0, a1, a2);
-          else fn(a0, a1, a2, a3);
+          else if (argc === 4) fn(a0, a1, a2, a3);
+          else if (argc === 5) fn(a0, a1, a2, a3, a4);
+          else if (argc === 6) fn(a0, a1, a2, a3, a4, a5);
+          else if (argc === 7) fn(a0, a1, a2, a3, a4, a5, a6);
+          else if (argc === 8) fn(a0, a1, a2, a3, a4, a5, a6, a7);
+          else fn.apply(null, rest);
         } catch (err) {
           reportHookError(name, err);
         }
@@ -356,8 +367,14 @@
     claim(name) {
       const list = hooks[name];
       if (!list || !list.length) return false;
-      const a0 = arguments[1], a1 = arguments[2], a2 = arguments[3], a3 = arguments[4];
       const argc = arguments.length - 1;
+      const a0 = arguments[1], a1 = arguments[2], a2 = arguments[3], a3 = arguments[4],
+        a4 = arguments[5], a5 = arguments[6], a6 = arguments[7], a7 = arguments[8];
+      let rest = null;
+      if (argc > 8) {
+        rest = new Array(argc);
+        for (let k = 0; k < argc; k++) rest[k] = arguments[k + 1];
+      }
       for (let i = 0; i < list.length; i++) {
         try {
           const fn = list[i].fn;
@@ -366,7 +383,12 @@
           else if (argc === 1) res = fn(a0);
           else if (argc === 2) res = fn(a0, a1);
           else if (argc === 3) res = fn(a0, a1, a2);
-          else res = fn(a0, a1, a2, a3);
+          else if (argc === 4) res = fn(a0, a1, a2, a3);
+          else if (argc === 5) res = fn(a0, a1, a2, a3, a4);
+          else if (argc === 6) res = fn(a0, a1, a2, a3, a4, a5);
+          else if (argc === 7) res = fn(a0, a1, a2, a3, a4, a5, a6);
+          else if (argc === 8) res = fn(a0, a1, a2, a3, a4, a5, a6, a7);
+          else res = fn.apply(null, rest);
           if (res) return res;
         } catch (err) {
           reportHookError(name, err);
@@ -405,7 +427,15 @@
         if (argc <= 0) res = ov(fallback);
         else if (argc === 1) res = ov(fallback, arguments[2]);
         else if (argc === 2) res = ov(fallback, arguments[2], arguments[3]);
-        else res = ov(fallback, arguments[2], arguments[3], arguments[4]);
+        else if (argc === 3) res = ov(fallback, arguments[2], arguments[3], arguments[4]);
+        else if (argc === 4) res = ov(fallback, arguments[2], arguments[3], arguments[4], arguments[5]);
+        else if (argc === 5) res = ov(fallback, arguments[2], arguments[3], arguments[4], arguments[5], arguments[6]);
+        else {
+          const rest = new Array(argc + 1);
+          rest[0] = fallback;
+          for (let k = 0; k < argc; k++) rest[k + 1] = arguments[k + 2];
+          res = ov.apply(null, rest);
+        }
         return res !== undefined ? res : fallback;
       } catch (err) {
         reportHookError('val:' + key, err);

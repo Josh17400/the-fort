@@ -1869,16 +1869,22 @@
         c.globalAlpha = f.alpha;
         line(c, f.x1, f.y1, f.x2, f.y2, f.w, f.color);
       }
-      for (let i = 0; i < falls.count; ++i) {
-        const f = falls.items[i], k = f.r / 7;
-        c.globalAlpha = f.alpha;
-        c.save();
-        try {
-          c.translate(f.x, f.y); c.rotate(f.angle); c.scale(k, k);
-          line(c, -8, -3, 1, -1, 2.4, '#342c22'); line(c, -7, 5, 1, 1, 2.3, '#342c22');
-          line(c, 0, -6, 3, 6, 2.1, f.color);
-          oval(c, 0, 0, 5.4, 3.8, f.color); oval(c, 4, 0, 2.9, 2.8, '#413c2c');
-        } finally { c.restore(); }
+      // Never draw flat-vector tumbling stick-figures over Wave 4 AAA/HQ custom corpses.
+      const customCorpse = !!(fort.has?.('drawCorpseCustom') &&
+        ((api.GFX?.tier ?? api.gfxTier?.() ?? (api.isHQ?.() ? 1 : 0)) >= 1) &&
+        (!fort.infantry || fort.infantry.enabled));
+      if (!customCorpse) {
+        for (let i = 0; i < falls.count; ++i) {
+          const f = falls.items[i], k = f.r / 7;
+          c.globalAlpha = f.alpha;
+          c.save();
+          try {
+            c.translate(f.x, f.y); c.rotate(f.angle); c.scale(k, k);
+            line(c, -8, -3, 1, -1, 2.4, '#342c22'); line(c, -7, 5, 1, 1, 2.3, '#342c22');
+            line(c, 0, -6, 3, 6, 2.1, f.color);
+            oval(c, 0, 0, 5.4, 3.8, f.color); oval(c, 4, 0, 2.9, 2.8, '#413c2c');
+          } finally { c.restore(); }
+        }
       }
     } finally { c.restore(); }
     rings(c, GROUND);

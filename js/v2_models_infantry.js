@@ -106,8 +106,8 @@
     c.drawImage(d,x-s.ox-d.u,y-s.oy-d.u,d.width*d.k,d.height*d.k);
     c.globalAlpha=alpha;
   }
-  function drop(c,s,a,k,power=.46) {
-    shade(c,s,(1.2*cos(a)+1.6*sin(a))/k,(1.6*cos(a)-1.2*sin(a))/k,power);
+  function drop(c,s,a,k,power=.46,height=1) {
+    shade(c,s,(1.2*cos(a)+1.6*sin(a))*height/k,(1.6*cos(a)-1.2*sin(a))*height/k,power);
   }
   function local(c,x,y,a=0,k=1) {
     c.save(); c.translate(x,y); c.rotate(a);
@@ -461,8 +461,7 @@
       shade(c,s,.31,.48,.5); draw(c,s,0,0,flash); c.restore();
     }
   }
-  function arm(x,y,X,Y,r,col,pattern,exo=false) {
-    const d=Math.sign(y), mid=x+(X-x)*.49, elbow=y+(Y-y)*.23+d*.32;
+  function arm(x,y,X,Y,r,col,pattern,exo=false,mid=x+(X-x)*.49,elbow=y+(Y-y)*.23+Math.sign(y)*.32) {
     const sleeve=(a,b,A,B,w)=>{
       const l=hypot(A-a,B-b);
       at(a,b,atan2(B-b,A-a),()=>{
@@ -792,11 +791,9 @@
     } else optic(3.12,-.31,w==='dmr'?5.49:w==='iar'?3.21:suppressed?4.09:3.75,w==='dmr'?amber:blue);
   }
   function paintSoldier(m) {
-    const {main,w,e,mz}=m, pat=[1,1,4,5,3,3][e], advanced=e===5, exo=e>=4;
-    const col=tone(eraColors[e],main?0:-.1), rig=e===2?'#706843':e===3?'#3e4a34':exo?'#343940':'#606541';
-    const pistol=w==='pistol', launcher=w==='carlg', apex=w==='rail', heavy=w==='coil'||apex;
+    const {main,w,e,mz,pat,col,rig,exo,apex,heavy,glove}=m;
+    const pistol=w==='pistol', launcher=w==='carlg';
     const hx=pistol?6.2:launcher?.6:7.8, hy=pistol?.7:launcher?-2.6:.8, rx=pistol?5.9:3, ry=pistol?1.8:2;
-    const glove=exo?'#383e44':e?'#8f7957':'#bd8d65';
     soldierPack(e,w,main);
     vest(col,3.72,5.21,pat,rig);
     if(!e) {
@@ -807,9 +804,12 @@
     for(const d of [-1,1]) shoulder(exo?tone(col,.08):col,pat,d,main,exo,apex,heavy);
     serviceWeapon(w,e,mz[0],mz[1]);
     hand(hx,hy,glove,-1); hand(rx,ry,glove,1);
+    soldierHead(m);
+  }
+  function soldierHead({e,pat,exo,apex,main}) {
     oval(.49,.33,3.7,3.57,'#060b0f88');
     if(!e) cap('#687048');
-    else if(exo) poweredHelm(advanced,apex);
+    else if(exo) poweredHelm(e===5,apex);
     else {
       coveredHelm(e===1?'#6b8040':e===2?'#807853':'#506342',pat,3.37,e===1);
       panel(2.93,-.81,.94,1.62,'#1c2222',.21);
@@ -830,68 +830,118 @@
       crest(x,0,1.27);
     }
   }
-  function paintDownedFriendly(m) {
-    const {main,w,e,mz}=m, pat=[1,1,4,5,3,3][e], advanced=e===5, exo=e>=4;
-    const col=tone(eraColors[e],main?0:-.1), rig=e===2?'#706843':e===3?'#3e4a34':exo?'#343940':'#606541';
-    const apex=w==='rail', heavy=w==='coil'||apex, legCol=tone(col,-.22);
-    const glove=exo?'#383e44':e?'#8f7957':'#bd8d65', bootCol=exo?'#1a1e24':'#25211a';
-    // Dropped era weapon resting beside the wounded soldier
-    at(-2.8,5.15,.16,()=>serviceWeapon(w,e,mz[0],mz[1]),.62);
-    // Sprawled legs & tactical boots extending aft (-X)
-    rod(-1.1,-1.55,-5.7,-2.25,1.08,legCol); rod(-1.1,1.45,-5.3,2.25,1.08,legCol);
-    if(exo) {
-      panel(-4.2,-2.55,1.75,1.25,'#454e58',.3,.1); panel(-3.9,1.25,1.75,1.25,'#454e58',.3,.1);
-      eye(-3.3,-1.95,.22,cold); eye(-3.0,1.88,.22,cold);
+  // Prone figures share the live kit. Work along the spine (+X toward the
+  // head) so shoulders stay at the collar and the belt covers the hip joints.
+  function foldedLeg(x,y,kx,ky,ax,ay,toe,col,pat,exo) {
+    const cloth=tone(col,-.18), pad=exo?'#454e58':tone(col,-.42);
+    function trouser(x,y,X,Y,w) {
+      const l=hypot(X-x,Y-y);
+      at(x,y,atan2(Y-y,X-x),()=>{
+        const p=[-.46,-w*.68,.28,-w,l*.58,-w*.95,l+.29,-w*.62,
+          l+.36,w*.47,l*.76,w*.81,l*.32,w,-.48,w*.67];
+        poly(p,roll(0,w,cloth),black,.21);
+        ink.save(); ink.clip(); camo(0,-w,l,w*2,pat);
+        groove([.15,-w*.65,l*.51,-w*.52,l,-w*.62]);
+        for(let i=0;i<3;i++) groove([l*.38+i*.32,w,l*.49+i*.24,.18,l*.41+i*.32,-.31],.08);
+        if(exo) {
+          panel(.22,-w*.59,l*.74,w*1.14,ram,.23,.13);
+          tube(.17,-w*.6,l*.81,.14,steel);
+        }
+        ink.restore();
+      });
     }
-    at(-6.35,-2.45,.22,()=>panel(-1.35,-.78,2.7,1.56,bootCol,.56,.12));
-    at(-5.95,2.4,-.24,()=>panel(-1.35,-.78,2.7,1.56,bootCol,.56,.12));
-    // Flung-out arms & gloved hands
-    arm(.7,-2.9,2.85,-5.15,1.02,col,pat,exo); arm(.15,2.9,-2.35,4.75,1.02,col,pat,exo);
-    hand(3.05,-5.25,glove,-1); hand(-2.55,4.85,glove,1);
-    // Prone torso + era plate carrier / exo armor
-    at(-.25,0,PI/2,()=>{
-      vest(col,3.05,4.15,pat,rig);
+    trouser(x,y,kx,ky,1.04);
+    trouser(kx,ky,ax,ay,.81);
+    at(ax,ay,toe,()=>{ ink.scale(1,1.41); boot.paint(); },.39);
+    at(kx,ky,atan2(ky-y,kx-x),()=>{
+      strap(-.33,-1,.01,1,.58,'#2b2c26');
+      panel(-.81,-.82,1.62,1.64,pad,.47,.16);
+      panel(-.59,-.61,1.16,1.22,tone(pad,.14),.34,.1);
+      if(exo) { tube(-.37,0,.74,.21,cold); bolts(0,-.57,0,.57,2,.1); }
+      else groove([.14,-.41,-.16,-.27,-.16,.27,.14,.41],.12);
+    });
+  }
+  function tuckedLegs(col,pat,exo,bend=0) {
+    foldedLeg(-1.38,-.77,-3.69,-1.42-bend,-5.49,-1.16-bend,PI+.48-bend,col,pat,exo);
+    foldedLeg(-1.25,.67,-3.23+bend,2.43-bend*.42,-4.69+bend,.69-bend,PI-.56-bend,col,pat,exo);
+  }
+  function fallenHand(x,y,a,glove,d) {
+    at(x,y,a,()=>hand(0,0,glove,d),.73);
+  }
+  function fieldDressing() {
+    at(-.17,.13,-.18,()=>{
+      panel(-.84,-2.37,1.68,4.71,'#d9dfd5',.27,.13);
+      for(const y of [-1.89,-1.57,1.56,1.89]) groove([-.75,y,.76,y-.13],.066);
+      panel(-1.14,-1.13,2.28,2.26,'#f2f5ee',.32,.15);
+      stitches(-.89,.88,.89,.88,'#858d88',8);
+      cross(0,0,.8,crimson);
+    });
+  }
+  function droppedServiceWeapon({w,e,mz}) {
+    // Center the entire silhouette on a chord inside the smallest triage
+    // ring. The sidearm starts at x=5, while the support tube extends aft.
+    const pistol=w==='pistol', launcher=w==='carlg';
+    const scale=pistol?.79:launcher?.395:min(.6,8.65/(mz[0]+(e>=4?.8:0)));
+    at(.41,launcher||w==='lmg'?4.89:5.06,launcher?-.18:-.069,()=>{
+      ink.translate(pistol?-8.36:launcher?-2.68:(e>=4?.4:0)-mz[0]/2,launcher?1.41:-mz[1]);
+      serviceWeapon(w,e,mz[0],mz[1]);
+    },scale);
+  }
+  function paintDownedFriendly(m) {
+    const {main,w,e,col,pat,rig,glove,exo,apex,heavy}=m;
+    droppedServiceWeapon(m);
+    at(-.22,-.89,.25,()=>soldierPack(e,w,main),.51);
+    tuckedLegs(col,pat,exo);
+    at(-.33,0,.11,()=>vest(col,3.72,5.21,pat,rig),.65);
+    if(!e) at(-1.91,-1.87,-.5,()=>{
+      for(let i=0;i<7;i++) shell(-.28,i*.82,1.41,.27,'#c2954c');
+    },.64);
+    arm(.74,2.26,.37,4.04,.84,col,pat,exo,-1.61,3.02);
+    fieldDressing();
+    arm(.8,-2.18,-1.09,-.84,.84,col,pat,exo,-1.92,-2.8);
+    at(.58,0,.14,()=>{
       for(const d of [-1,1]) shoulder(exo?tone(col,.08):col,pat,d,main,exo,apex,heavy);
-    },.86);
-    // Crisp white field trauma bandage across the chest with small red cross
-    panel(-1.12,-3.05,2.05,6.1,'#f2f5ee',.32,.12);
-    groove([-.1,-2.8,-.1,2.8],.09);
-    cross(-.1,0,.72,crimson);
-    // Tilted era headgear at (+4.1, -0.22)
-    at(4.05,-.22,.16,()=>{
-      oval(.28,.22,3.4,3.3,'#060b0f78');
-      if(!e) cap('#687048');
-      else if(exo) poweredHelm(advanced,apex);
-      else {
-        coveredHelm(e===1?'#6b8040':e===2?'#807853':'#506342',pat,3.25,e===1);
-        panel(2.8,-.78,.9,1.56,'#1c2222',.2);
-        if(e===3) sides(()=>{ tube(3.15,.95,1.75,.52,'#222828'); eye(4.7,.95,.38,'#76efaa'); });
-      }
-      if(main) {
-        const x=exo?-.3:0;
-        oval(x,0,1.38,1.38,'#182122bc',gold,.11); crest(x,0,1.2);
-      }
-    },.82);
+    },.56);
+    fallenHand(-1.09,-.84,.38,glove,-1);
+    fallenHand(.37,4.04,.51,glove,1);
+    at(3.4,-.2,-.37,()=>soldierHead(m),.68);
   }
   function loadout(main,t,w=kitList[+main][t][1]) {
-    const m={main,t,e:kitList[+main][t][0],w,mz:MUZ[w]||[main?15.8:14.8,.8]};
+    const e=kitList[+main][t][0], exo=e>=4, apex=w==='rail';
+    const m={main,t,e,w,mz:MUZ[w]||[main?15.8:14.8,.8],exo,apex,heavy:w==='coil'||apex,
+      col:tone(eraColors[e],main?0:-.1),pat:[1,1,4,5,3,3][e],
+      rig:e===2?'#706843':e===3?'#3e4a34':exo?'#343940':'#606541',
+      glove:exo?'#383e44':e?'#8f7957':'#bd8d65'};
     m.art=part(32.4,15.4,()=>paintSoldier(m),12.21);
-    m.downed=part(22.4,16.4,()=>paintDownedFriendly(m),11.2,8.2);
+    m.downed=part(14.5,13,()=>paintDownedFriendly(m),7,5.5);
     return m;
   }
   const armies=kitList.map((tiers,j)=>tiers.map((_,i)=>loadout(!!j,i)));
   const alternates=Object.fromEntries(Object.entries(support).map(([t,w])=>[w,loadout(false,+t,w)]));
-  function drawDownedFriendly(c,s,t) {
-    if(!active()||!s) return false;
+  function downedLoadout(s) {
+    // Mirror solKit's roster rule without constructing a kit and muzzle
+    // coordinates for every triage-ring draw. Keep solKit for previews.
+    const slot=api.G?.sold?.indexOf(s)??-1;
+    if(slot>=0&&api.tierOf) {
+      const list=s.main?armies[1]:armies[0];
+      const tier=clamp(api.tierOf(s.main?'dmg':'squad')|0,0,list.length-1);
+      const w=s.sw||((s.alt??(slot%3===2))&&support[tier]);
+      return (!s.main&&alternates[w])||list[tier];
+    }
     const kit=api.solKit?.(s);
-    if(!kit) return false;
+    if(!kit) return null;
     const main=!!(kit.main??s.main), list=armies[+main], ti=clamp(kit.t|0,0,list.length-1);
     const w=s.sw||kit.w||(kit.alt&&support[ti]);
-    const m=(!main&&alternates[w])||list[ti];
+    return (!main&&alternates[w])||list[ti];
+  }
+  function drawDownedFriendly(c,s,t) {
+    if(!active()||!s) return false;
+    const m=downedLoadout(s);
+    if(!m) return false;
     const spr=sprite(m.downed);
     const a=s._downAng||0;
     local(c,s.x,s.y,a,1);
-    drop(c,spr,a,1,.44);
+    drop(c,spr,a,1,.44,.075);
     draw(c,spr);
     c.restore();
     return true;
@@ -970,10 +1020,12 @@
       });
     }
   }
-  function juggernaut(shield) {
-    const col=shield?'#474f5f':'#555c64';
+  function juggernautPack() {
     panel(-5.72,-3.53,3.38,7.06,'#323942',.7,.26);
     vent(-5.33,-2.41,1.89,4.82,5,'#5a6574');
+  }
+  function juggernaut(shield) {
+    const col=shield?'#474f5f':'#555c64';
     sides(()=>{
       for(let i=0;i<3;i++){
         const x=-3.87+i*1.66;
@@ -1005,6 +1057,8 @@
     }
     wear(-9,-5,6,10,25); ink.restore();
     line(p.slice(2,-2),gold,.16);
+  }
+  function epaulettes() {
     for(const d of [-1,1]) {
       at(-.4,d*4.77,d*.05,()=>{
         panel(-1.97,-1.06,3.94,2.12,'#8d6427',.57,.17);
@@ -1022,7 +1076,7 @@
         len+.09,.34,len+1,.55,len+.53,.99,len-.27,.84,len-.52,.33],steel,.12,0,5);
     });
   }
-  function mechanic() {
+  function toolPack() {
     panel(-7.43,-3.41,4.1,6.82,'#417652',.78,.19);
     panel(-7.03,-2.87,3.17,5.74,'#285037',.45,.16);
     at(-5.51,0,PI/2,()=>{
@@ -1031,16 +1085,25 @@
     });
     line([-6.69,-3.12,-4.14,-3.12],rim,.34);
     line([-6.69,3.12,-4.14,3.12],rim,.34);
+  }
+  function torch(lit) {
+    tube(3.42,.87,3.81,.56,'#94572c'); dome(6.84,.32,.38,lit?red:'#402a25');
+    rod(7,.87,8.67,-.55,.22,'#c09858'); tube(8.46,-.55,1.21,.37,lit?steel:'#54595c');
+  }
+  function mechanic() {
+    toolPack();
     line([-5.11,3.33,-4.43,5.22,1.09,5.71,4.71,3.8,5.01,1.06],'#182021',.56);
     line([-5.11,3.33,-4.43,5.22,1.09,5.71,4.71,3.8,5.01,1.06],'#f38b30',.21);
-    tube(3.42,.87,3.81,.56,'#94572c'); dome(6.84,.32,.38,red);
-    rod(7,.87,8.67,-.55,.22,'#c09858'); tube(8.46,-.55,1.21,.37,steel);
+    torch(true);
     spanner(2.25,-3.38,-.16,5.26);
+    mechanicHelmet();
+  }
+  function mechanicHelmet() {
     coveredHelm('#6a8054',0,2.82,false);
     arc(.28,0,2.44,0,TAU,'#edf0dd',.51);
     cross(.28,0,1.64,'#f7f6ef');
   }
-  function charges() {
+  function chargeRig(fallen=false) {
     panel(-5.97,-3.18,3.22,6.36,'#41422c',.4,.2);
     for(let i=-2;i<=2;i++) {
       tube(-5.79,i*1.17,2.61,.53,'#8f8560');
@@ -1048,20 +1111,38 @@
     }
     for(const d of [-1,1]) {
       for(let i=0;i<3;i++) tube(-2.79+i*1.46,d*3.69,1.33,.69,'#908666');
-      line([-5.66,d*1.31,-5.67,d*3.02,-2.81,d*3.89,2.48,d*3.85,5.4,d*1.33],d>0?'#ffb42e':'#f53632',.19);
+      const wire=fallen?[-5.66,d*1.31,-5.67,d*3.02,-2.81,d*3.89,1.62,d*3.46,.48,d*1.33]:
+        [-5.66,d*1.31,-5.67,d*3.02,-2.81,d*3.89,2.48,d*3.85,5.4,d*1.33];
+      line(wire,d>0?'#ffb42e':'#f53632',.19);
     }
+  }
+  function demoPack(lit) {
     panel(4.68,-2.59,4.4,5.18,'#8c8263',.39,.22);
     for(let i=0;i<3;i++) panel(4.88,-2.27+i*1.57,4,1.39,'#afa681',.11,.1);
     for(const x of [5.42,8.16]) strap(x,-2.45,x,2.45,.53,'#413a27',true);
     panel(5.6,-1.2,2.63,2.36,'#1a2222',.21,.15);
     line([5.71,.68,6.07,1.88,7.71,1.76,7.64,.58],red,.19);
     line([5.89,-.61,6.12,-1.78,7.37,-1.68,8.05,-.17],gold,.17);
-    eye(6.8,0,.64,red);
+    if(lit) eye(6.8,0,.64,red);
+    else dome(6.8,0,.64,'#441918');
   }
-  function launcher(air) {
+  function launcherSpares(air) {
     const olive='#64754a';
     if(air) {
       tube(-8.23,-1.39,5.46,.91,'#566343'); tube(-8.26,-1.39,.72,1.01,'#272b24');
+    } else {
+      for(const y of [-1.41,1.21]) {
+        tube(-8.33,y,4.52,.78,olive);
+        poly([-8,y-.76,-10,y,-8,y+.76],roll(y,.76,olive),black,.11);
+        tube(-8.33,y,.37,.79,'#b69642');
+      }
+      strap(-6.37,-2.89,-6.37,2.88,.76,'#493725',true);
+    }
+  }
+  function launcher(air,spares=true) {
+    const olive='#64754a';
+    if(spares) launcherSpares(air);
+    if(air) {
       tube(-6.51,2.26,15.51,.92,olive);
       for(const x of [-6.52,-5.88,1.77,5.81,7.82]) tube(x,2.26,.42,1.09,'#232b23');
       panel(1.18,3.19,3.63,1.34,'#353b34',.19);
@@ -1070,12 +1151,6 @@
       tube(8.15,2.26,1.02,1.25,'#2c302b'); glass(9.11,2.26,.65,.88,true);
       stencil(6.93,2.26,'02',.68,white,0);
     } else {
-      for(const y of [-1.41,1.21]) {
-        tube(-8.33,y,4.52,.78,olive);
-        poly([-8,y-.76,-10,y,-8,y+.76],roll(y,.76,olive),black,.11);
-        tube(-8.33,y,.37,.79,'#b69642');
-      }
-      strap(-6.37,-2.89,-6.37,2.88,.76,'#493725',true);
       tube(-5.74,-2.09,13.44,.81,'#4e5534'); tube(-6.36,-2.09,1.21,1.12,'#272b25');
       tube(1.42,-2.09,2.8,.86,'#93502c'); optic(2.43,-3.21,2.11,amber);
       tube(6.37,-2.09,1.02,.96,'#373d35');
@@ -1085,6 +1160,31 @@
     }
   }
 
+  function mortarAmmo() {
+    panel(-4.49,4.14,6.68,3.49,'#495a30',.32,.22);
+    panel(-4.42,7.45,6.58,1.21,'#65773f',.17,.15);
+    groove([-3.74,7.93,1.61,7.93]);
+    box(-4.09,4.48,5.87,2.71,black);
+    for(let j=0;j<5;j++) at(-3.56+j*1.19,6.99,-PI/2,()=>shell(0,0,2.32,.49,'#b79450'));
+  }
+  function mortarBase() {
+    dome(7.49,0,2.84,'#434941');
+    arc(7.49,0,2.32,0,TAU,'#1b241b',.29);
+    for(let i=0;i<8;i++) dome(7.49+2.21*cos(TAU*i/8),2.21*sin(TAU*i/8),.23,steel);
+  }
+  function mortarTube(folded=false) {
+    ink.save();
+    if(folded) ink.scale(1,.48);
+    sides(()=>{
+      rod(9.72,0,11.71,3.69,.24,'#62665b');
+      tube(11.03,3.64,1.41,.27,'#343633');
+      rod(10.53,1.69,11.19,.44,.13,steel);
+    });
+    ink.restore();
+    tube(6.81,0,5.86,.92,'#414b3e'); tube(9.22,0,1.06,1.09,'#33382e');
+    tube(12,0,1.14,1.14,'#4d574d'); oval(13,0,.84,1.03,roll(0,1.03,steel),black,.14);
+    oval(13.06,0,.62,.83,black); optic(8.21,-1.44,1.58);
+  }
   function mortarTeam() {
     const col=uniforms.mortar;
     // Loader, with a bent knee and one hand supporting the round.
@@ -1098,32 +1198,28 @@
       hand(4.28,-1.72,'#af8261',-1); hand(6.01,.01,'#be9068',1);
       coveredHelm('#857452',2,2.76,false); armband(-.23,-4.27);
     },.78);
-    panel(-4.49,4.14,6.68,3.49,'#495a30',.32,.22);
-    panel(-4.42,7.45,6.58,1.21,'#65773f',.17,.15);
-    groove([-3.74,7.93,1.61,7.93]);
-    box(-4.09,4.48,5.87,2.71,black);
-    for(let j=0;j<5;j++) at(-3.56+j*1.19,6.99,-PI/2,()=>shell(0,0,2.32,.49,'#b79450'));
-    dome(7.49,0,2.84,'#434941');
-    arc(7.49,0,2.32,0,TAU,'#1b241b',.29);
-    for(let i=0;i<8;i++) dome(7.49+2.21*cos(TAU*i/8),2.21*sin(TAU*i/8),.23,steel);
-    sides(()=>{
-      rod(9.72,0,11.71,3.69,.24,'#62665b');
-      tube(11.03,3.64,1.41,.27,'#343633');
-      rod(10.53,1.69,11.19,.44,.13,steel);
-    });
-    tube(6.81,0,5.86,.92,'#414b3e'); tube(9.22,0,1.06,1.09,'#33382e');
-    tube(12,0,1.14,1.14,'#4d574d'); oval(13,0,.84,1.03,roll(0,1.03,steel),black,.14);
-    oval(13.06,0,.62,.83,black); optic(8.21,-1.44,1.58);
+    mortarAmmo();
+    mortarBase();
+    mortarTube();
     at(.09,.71,0,()=>{
       vest(col,3.11,4.37,2,'#594e31');
       for(const d of [-1,1]) {
         arm(.42,d*3.94,6.32,d*1.36-.64,1.04,col,2);
         hand(6.41,d*1.31-.64,'#ac865d',d);
       }
-      coveredHelm('#6a653f',2,2.87,false); armband(-.24,-4.08,.86);
+      enemyHead('mortar',2); armband(-.24,-4.08,.86);
     },.93);
   }
-  function enemyGun(type) {
+  function drumGun() {
+    rifle(14.37,3.34,'#333b45',true); belt(6.29,3.44,7);
+    dome(4.92,4.61,1.65,'#484c38'); arc(4.92,4.61,1.13,0,TAU,black,.15);
+    dome(4.92,4.61,.44,steel);
+  }
+  function forearmShield() {
+    plate([3.98,-4.19,6.13,-4.62,7.61,-3.58,7.71,.71,6.81,1.76,4.68,1.28],'#38414a',.26,3,18);
+    glass(6.61,-1.54,.52,1.41,false,0,true); bolts(4.82,-3.41,5.21,.63,4,.14);
+  }
+  function enemyGun(type,dropped=false) {
     switch(type) {
       case 'grunt':
         plate([-1,.06,4.81,.18,4.86,1.49,2.26,1.35,-.51,2.13],'#9c552b',.17);
@@ -1138,7 +1234,7 @@
       case 'runner':
         tube(.1,.82,6.49,.74,'#323438'); vent(3.51,.51,2.24,.62,5);
         tube(6.46,.82,2.46,.39,'#292f30'); tube(8.11,.82,.81,.49,black);
-        at(2.11,4.56,-.11,()=>{
+        at(dropped?1.49:2.11,4.56,dropped?-.41:-.11,()=>{
           tube(-.93,0,3.48,.44,'#3e3b31'); tube(2.42,0,.4,.93,black);
           poly([2.7,-.58,5.41,-.51,6.94,0,5.27,.51,2.71,.51],roll(0,.56,steel),black,.1);
           line([2.93,.42,5.13,.44,6.64,0],white,.1);
@@ -1149,11 +1245,7 @@
         for(let i=0;i<4;i++) strap(8.99+i*.61,.19,9.28+i*.61,1.41,.41,i%2?'#897c51':'#5e6340');
         break;
       case 'brute':
-        rifle(14.37,3.34,'#333b45',true); belt(6.29,3.44,7);
-        dome(4.92,4.61,1.65,'#484c38'); arc(4.92,4.61,1.13,0,TAU,black,.15);
-        dome(4.92,4.61,.44,steel);
-        plate([3.98,-4.19,6.13,-4.62,7.61,-3.58,7.71,.71,6.81,1.76,4.68,1.28],'#38414a',.26,3,18);
-        glass(6.61,-1.54,.52,1.41,false,0,true); bolts(4.82,-3.41,5.21,.63,4,.14); break;
+        drumGun(); forearmShield(); break;
       case 'off':
         rifle(15.72,.76,'#473935'); optic(3.84,-.46,3.51,red,'#433d33');
         line([4.01,1.36,11.41,1.36],gold,.21);
@@ -1164,50 +1256,63 @@
   const grips={runner:[5.8,.81,3,1.71],brute:[5.2,-3.91,3.5,3.27],shd:[4.82,-3.94,4.82,3.94],
     shooter:[8.18,.86,3.11,1.82],bomber:[5.26,-1.81,5.26,1.81],rpg:[5.37,-2.01,3.09,-1.07],
     manpads:[3.41,1.81,5.24,2.49],mech:[4.71,-3.76,4.83,.96]};
-  function paintEnemy(type) {
-    if(type==='mortar') { mortarTeam(); return; }
+  function enemyKit(type) {
     const col=uniforms[type], heavy=type==='brute'||type==='shd', runner=type==='runner', off=type==='off';
     const marks=type==='shooter', mech=type==='mech', pat=heavy||off?3:mech?5:2;
-    const [lx,ly,rx,ry]=grips[type]||[7.71,.91,3.14,1.82], sy=heavy?4.83:runner?3.71:4.31;
+    const mortar=type==='mortar', sy=heavy?4.83:runner?3.71:4.31;
+    return {col,heavy,runner,off,marks,mech,pat,sy,
+      w:heavy?4:runner?2.96:mortar?3.11:3.38,h:mortar?4.37:sy+.44,
+      rig:heavy?'#3a4148':mech?'#45583e':mortar?'#594e31':'#5a482e',
+      glove:heavy||off?'#3d4147':mech?'#b28041':mortar?'#ac865d':'#b8865d'};
+  }
+  function enemyRuck(type) {
+    ruck(-5.81,3.21,3.03,'#695638');
+    if(type==='grunt') at(-5.95,0,PI/2,()=>{
+      tube(-3.17,0,6.34,.58,'#746a48');
+      for(const x of [-2.4,1.99]) tube(x,0,.48,.61,'#382e23');
+    });
+  }
+  function enemyHead(type,pat) {
+    if(type==='off') cap('#393541',true);
+    else if(type==='brute'||type==='shd') altyn(type==='shd');
+    else if(type==='runner') shemagh();
+    else if(type==='shooter') {
+      dome(0,0,3.19,'#565531'); leaves(-.07,0,2.34,2.66,22,1.11);
+      oval(1.68,0,1.27,1.93,'#1b1c14',black,.15);
+      arc(1.73,.13,1.19,-1.33,1.33,'#9d9161',.22);
+    } else if(type==='grunt') cap('#796445');
+    else if(type==='mech') mechanicHelmet();
+    else if(type==='mortar') coveredHelm('#6a653f',pat,2.87,false);
+    else {
+      coveredHelm(type==='rpg'?'#96784f':'#59623b',pat,2.81,type==='rpg');
+      if(type==='bomber') {
+        panel(1.06,-2.11,1.81,4.22,'#282925',.53);
+        for(const d of [-1,1]) glass(2.19,d*.96,.52,.81,true);
+      }
+    }
+  }
+  function paintEnemy(type) {
+    if(type==='mortar') { mortarTeam(); return; }
+    const {col,heavy,runner,off,marks,mech,pat,sy,w,h,rig,glove}=enemyKit(type);
+    const [lx,ly,rx,ry]=grips[type]||[7.71,.91,3.14,1.82];
     if(marks) {
       oval(-1.91,0,4.72,5.54,'#484a33',black,.17);
       leaves(-1.68,0,4.51,5.36,38,2.01);
-    } else if(!heavy&&!runner&&!off&&!mech) {
-      ruck(-5.81,3.21,3.03,'#695638');
-      if(type==='grunt') at(-5.95,0,PI/2,()=>{
-        tube(-3.17,0,6.34,.58,'#746a48');
-        for(const x of [-2.4,1.99]) tube(x,0,.48,.61,'#382e23');
-      });
-    }
-    vest(col,heavy?4:runner?2.96:3.38,sy+.44,pat,heavy?'#3a4148':mech?'#45583e':'#5a482e');
+    } else if(!heavy&&!runner&&!off&&!mech) enemyRuck(type);
+    vest(col,w,h,pat,rig);
     const r=heavy?1.51:runner?.95:1.16;
     arm(.37,-sy,lx,ly,r,col,pat,heavy); arm(.37,sy,rx,ry,r,col,pat,heavy);
-    if(heavy) juggernaut(type==='shd');
-    else if(off) mantle();
+    if(heavy) { juggernautPack(); juggernaut(type==='shd'); }
+    else if(off) { mantle(); epaulettes(); }
     else if(marks) leaves(-.87,0,3.64,4.49,36,1.8);
-    else if(type==='bomber') charges();
+    else if(type==='bomber') { chargeRig(); demoPack(true); }
     if(type==='manpads'||type==='rpg') launcher(type==='manpads');
     else if(mech) mechanic();
     else enemyGun(type);
-    const glove=heavy||off?'#3d4147':mech?'#b28041':'#b8865d';
     hand(lx,ly,glove,-1); hand(rx,ry,glove,1);
     if(!mech) {
       oval(.46,.33,runner?2.84:3.38,runner?2.8:3.43,'#06080882');
-      if(off) cap('#393541',true);
-      else if(heavy) altyn(type==='shd');
-      else if(runner) shemagh();
-      else if(marks) {
-        dome(0,0,3.19,'#565531'); leaves(-.07,0,2.34,2.66,22,1.11);
-        oval(1.68,0,1.27,1.93,'#1b1c14',black,.15);
-        arc(1.73,.13,1.19,-1.33,1.33,'#9d9161',.22);
-      } else if(type==='grunt') cap('#796445');
-      else {
-        coveredHelm(type==='rpg'?'#96784f':'#59623b',pat,2.81,type==='rpg');
-        if(type==='bomber') {
-          panel(1.06,-2.11,1.81,4.22,'#282925',.53);
-          for(const d of [-1,1]) glass(2.19,d*.96,.52,.81,true);
-        }
-      }
+      enemyHead(type,pat);
     }
     if(!off) armband(-.61,-sy-.24,runner?.86:1);
   }
@@ -1230,77 +1335,139 @@
   }
   const shield=part(6.7,17,paintShieldShell,2.37);
 
-  // AAA prone enemy corpses: exact matching armor, helmet, visor, cape, shield & dropped weapon.
-  function paintEnemyCorpse(type) {
-    const col=uniforms[type], heavy=type==='brute'||type==='shd', runner=type==='runner', off=type==='off';
-    const marks=type==='shooter', mech=type==='mech', pat=heavy||off?3:mech?5:2;
-    const sc=heavy?1.08:runner?.88:1, legCol=tone(col,-.24), bootCol='#221d17';
-    const glove=heavy||off?'#3d4147':mech?'#b28041':'#b8865d', r=heavy?1.32:runner?.86:1.06;
-    at(0,0,0,()=>{
-      // Dropped class weapon / equipment beside the fallen body
-      if(type==='shd') {
-        at(3.1,-6.1,1.18,paintShieldShell,.72);
-      } else if(type==='rpg'||type==='manpads') {
-        at(.4,-6.3,.28,()=>launcher(type==='manpads'),.7);
-      } else if(type==='bomber') {
-        at(2.8,-6.2,.44,()=>{ panel(-2.1,-2.2,4.2,4.4,'#8c8263',.35,.18); eye(0,0,.5,'#4a1414'); });
-      } else if(type==='mech') {
-        spanner(-.4,-6.4,.35,4.8);
-        at(-1.2,5.6,-.45,()=>{ panel(-2.1,-1.7,4.2,3.4,'#417652',.5,.15); cross(0,0,.95,'#f1f6e8'); });
-      } else if(type==='mortar') {
-        at(5.2,-5.6,.35,()=>{
-          dome(0,0,2.2,'#434941'); tube(-.4,0,4.6,.75,'#414b3e'); oval(4.1,0,.6,.75,black);
+  // Static, seeded contact stain. Keep the feathered edge, flecks and
+  // dragged streaks on the ground, beneath both the equipment and the body.
+  function groundStain(heavy) {
+    const pool=heavy?'#0b0e12c2':'#140606b8', edge=heavy?'#161616a8':'#2b0909aa';
+    const clear=heavy?'#15161900':'#27070700';
+    at(1.02,-.72,-.53+rnd()*.48,()=>{
+      ink.globalAlpha*=.82;
+      ink.scale(1,.76);
+      const p=[];
+      for(let i=0;i<48;i++) {
+        const a=TAU*i/48, r=4.93+.64*sin(a*3)+.42*cos(a*5)+rnd()*.87;
+        p.push(r*cos(a),r*sin(a));
+      }
+      oval(0,0,6.7,6.7,stops(ink.createRadialGradient(0,0,.5,0,0,6.7),[pool,edge,clear]));
+      poly(p,stops(ink.createRadialGradient(.31,0,.7,0,0,6.34),[pool,pool,edge,clear]));
+      for(let i=0;i<14;i++) {
+        const a=TAU*i/14, x=4.55*cos(a), y=4.55*sin(a), r=.52+rnd()*1.16;
+        oval(x,y,r,r,stops(ink.createRadialGradient(x,y,0,x,y,r),[edge,clear]));
+      }
+      for(let i=0;i<28;i++) {
+        const a=rnd()*TAU, d=4.18+rnd()*3.53, r=.066+rnd()**3*.27;
+        oval(d*cos(a),d*sin(a),r*(1+rnd()),r,i%3?edge:pool);
+      }
+      for(let i=0;i<7;i++) {
+        const x=2+rnd()*2.64,y=(rnd()-.5)*6;
+        oval(x,y,2.43,.04+rnd()*.14,grad(x-2,y,x+2.43,y,clear,edge,clear));
+      }
+    });
+  }
+  function crackedShield() {
+    paintShieldShell();
+    for(const i of [0,2]) at(impactSites[i][0],impactSites[i][1],0,fractures[i].paint);
+    groove([1.27,-1.13,1.9,-.17,1.24,.54,1.81,1.45,1.44,1.91,2.44,3.6],.15);
+    groove([1.24,.54,.64,1.17,.87,1.84,.17,2.67],.12);
+  }
+  function droppedEnemyKit(type) {
+    switch(type) {
+      case 'grunt': at(-5.43,5.19,-.11,()=>enemyGun(type),.79); break;
+      case 'runner': at(-3.49,4.52,.06,()=>enemyGun(type,true),.8); break;
+      case 'shooter': at(-5.9,5.36,.069,()=>enemyGun(type),.8); break;
+      case 'off': at(-5.36,5.42,-.13,()=>enemyGun(type),.8); break;
+      case 'brute':
+        at(-5.34,3.51,-.054,drumGun,.83);
+        at(-5.12,-4.29,-.61,()=>{ ink.translate(-5.86,1.41); forearmShield(); },.78);
+        break;
+      case 'shd': at(.45,5.54,1.36,crackedShield,.9); break;
+      case 'rpg': at(-1.59,7.34,.09,()=>launcher(false,false),.77); break;
+      case 'manpads': at(-1.16,3.68,-.113,()=>launcher(true,false),.81); break;
+      case 'mech': {
+        ink.beginPath(); ink.moveTo(-3.47,-3.04);
+        ink.bezierCurveTo(-8.91,-2.19,-7.96,6.91,-4.34,6.11);
+        finish(null,'#182021',.43); finish(null,'#f38b30',.16);
+        at(-4.46,6.11,-.17,()=>{ ink.translate(-3.42,-.87); torch(false); },.89);
+        spanner(.66,6.57,-.27,5.26);
+        break;
+      }
+      case 'mortar':
+        at(-4.32,5.84,.21,()=>{ ink.translate(1.15,-6.4); mortarAmmo(); },.77);
+        at(.66,6.13,-.23,()=>{
+          ink.translate(-7.49,0);
+          mortarBase(); mortarTube(true);
+        },.94);
+        break;
+    }
+  }
+  function fallenPack(type) {
+    switch(type) {
+      case 'off': at(.78,-.49,.26,mantle,.8); break;
+      case 'brute': case 'shd': at(-.62,-1.34,.34,juggernautPack,.68); break;
+      case 'shooter':
+        at(-1.44,-1.18,.31,()=>{
+          oval(0,0,5.05,3.93,'#484a33',black,.17);
+          leaves(0,0,4.96,3.81,39,2.13);
+          leaves(.21,-.11,3.84,3.46,32,1.61);
         });
-        at(-3.8,5.8,-.22,()=>{ panel(-2.3,-1.4,4.6,2.8,'#495a30',.25,.15); });
-      } else {
-        at(1.3,-6.3,.32,()=>enemyGun(type),.74);
-      }
-      // Sprawled legs & boots extending forward (+X)
-      rod(.8,-1.55,6.25,-3.1,1.18,legCol); rod(.8,1.5,5.9,2.25,1.18,legCol);
-      at(7.05,-3.3,.28,()=>panel(-1.35,-.82,2.7,1.64,bootCol,.56,.12));
-      at(6.65,2.45,-.22,()=>panel(-1.35,-.82,2.7,1.64,bootCol,.56,.12));
-      // Officer crimson mantle or shooter ghillie drape beneath torso
-      if(off) at(-2.4,0,.08,mantle,.86);
-      else if(marks) {
-        oval(-1.2,0,4.4,4.9,'#484a33',black,.15);
-        leaves(-1.2,0,4.1,4.6,30,1.75);
-      }
-      // Flung-out arms & hands
-      arm(-2.6,-2.9,-.7,-6.5,r,col,pat,heavy); arm(-2.6,2.9,-5.7,5.7,r,col,pat,heavy);
-      hand(-.55,-6.7,glove,-1); hand(-5.95,5.95,glove,1);
-      // Fallen torso rotated horizontally with exact class rig & armor
-      at(-.5,0,PI/2,()=>{
-        vest(col,heavy?3.7:runner?2.85:3.25,heavy?4.7:runner?3.75:4.25,pat,
-          heavy?'#3a4148':mech?'#45583e':'#5a482e');
-        if(heavy) juggernaut(type==='shd');
-        else if(type==='bomber') {
-          for(let i=-1;i<=1;i++) tube(-1.6,i*1.15,2.4,.44,'#8f8560');
-        }
-      },.92);
-      if(!off) armband(-2.1,-3.85,runner?.82:.92);
-      // Exact matching headgear knocked back at (-6.05, 0.35)
-      at(-6.05,.35,PI-.24,()=>{
-        oval(.28,.22,3.1,3.1,'#06080872');
-        if(off) cap('#393541',true);
-        else if(heavy) altyn(type==='shd');
-        else if(runner) shemagh();
-        else if(marks) { dome(0,0,2.95,'#565531'); leaves(-.07,0,2.15,2.45,18,1.0); }
-        else if(mech) { coveredHelm('#6a8054',0,2.75,false); arc(.28,0,2.35,0,TAU,'#edf0dd',.46); cross(.28,0,1.55,'#f7f6ef'); }
-        else if(type==='grunt') cap('#796445');
-        else {
-          coveredHelm(type==='rpg'?'#96784f':'#59623b',pat,2.72,type==='rpg');
-          if(type==='bomber') {
-            panel(.98,-1.95,1.65,3.9,'#282925',.48);
-            for(const d of [-1,1]) glass(2.05,d*.9,.48,.75,true);
-          }
-        }
-      },.9);
-      // Subtle dark battle-dust/soot shading so fallen bodies read grounded
-      oval(-1.2,0,5.2,3.6,'rgba(8,10,12,.18)');
-    },sc);
+        break;
+      case 'mech':
+        at(-4.36,-3.87,-.84,()=>{ ink.translate(5.51,0); toolPack(); },.8);
+        break;
+      case 'grunt': case 'rpg': case 'manpads': case 'bomber':
+        at(-1.04,-2.44,.31,()=>enemyRuck(type),.68);
+        if(type==='rpg'||type==='manpads')
+          at(-.39,-3.68,.23,()=>launcherSpares(type==='manpads'),.64);
+        break;
+    }
+  }
+  // Spine angle, head tilt, knee tuck, then the two resting glove positions.
+  // The near hand follows the dropped kit, independent of torso rotation.
+  const fallenPoses={
+    grunt:  [-.08,-.27,  .04, -.71,-.24,  .21,4.12],
+    runner: [-.19, .43,  .47,  .09,-.57, -.21,3.62],
+    brute:  [ .07,-.33, -.26, -.33,-.04,  .17,4.77],
+    shooter:[ .19, .34,  .26, -.94, .12,  .41,4.24],
+    bomber: [-.14, .25, -.14,-1.66,-.43, 1.32,3.92],
+    rpg:    [ .05,-.37,  .34, -.42,-.71,  .91,4.05],
+    manpads:[-.12, .21, -.23, -.83, .04,  .18,4.11],
+    mortar: [ .11,-.23,  .18, -.14,-.53,  .65,3.97],
+    mech:   [-.17, .34,  .14, -.86,-.15, 1.17,4.16],
+    off:    [ .13,-.26, -.19, -.46,-.74, -.12,4.03],
+    shd:    [-.09, .31,  .24, -.42,-.57,  .38,4.56]
+  };
+  function paintEnemyCorpse(type) {
+    const {col,heavy,runner,off,pat,w,h,rig,glove}=enemyKit(type);
+    const [lean,tilt,bend,lx,ly,rx,ry]=fallenPoses[type], r=heavy?1.07:runner?.79:.91;
+    groundStain(heavy);
+    droppedEnemyKit(type);
+    at(0,0,lean,()=>{
+      fallenPack(type);
+      tuckedLegs(col,pat,heavy,bend);
+      at(-.27,.03,.09,()=>vest(col,w,h,pat,rig),runner?.73:.69);
+      if(type==='bomber') {
+        at(.18,-.14,.12,()=>chargeRig(true),.66);
+        at(-.15,.05,-.14,()=>{ ink.translate(-6.86,0); demoPack(false); },.55);
+      } else at(-.26,1.26,.09,()=>{
+        pouch(-1.73,-.65,1.64,1.28,tone(rig,.09));
+        pouch(.04,-.65,1.64,1.28,tone(rig,.19));
+      },.71);
+      // One forearm folds over the webbing, the other settles along the flank.
+      arm(.72,2.42,rx,ry,r,col,pat,heavy,runner?-1.56:-1.89,heavy?3.54:3.01);
+      arm(.89,-2.42,lx,ly,r,col,pat,heavy,-2.03,heavy?-3.36:-2.83);
+      if(heavy) at(1.47,0,.105,()=>juggernaut(type==='shd'),.65);
+      if(off) at(.95,0,.09,epaulettes,.66);
+      fallenHand(lx,ly,.77,glove,-1);
+      fallenHand(rx,ry,.43,glove,1);
+      at(3.54,-.26,tilt,()=>{
+        oval(.46,.33,runner?2.84:3.38,runner?2.8:3.43,'#06080882');
+        enemyHead(type,pat);
+      },heavy?.76:runner?.8:.74);
+      armband(off?-.94:.05,heavy?-3.58:runner?-2.81:-3.07,runner?.81:.94);
+    },heavy?1.065:runner?.93:1);
   }
   const enemyCorpses=Object.fromEntries(Object.keys(uniforms).map(type=>[type,
-    part(26,20,()=>paintEnemyCorpse(type),13,10)]));
+    part(18,18,()=>paintEnemyCorpse(type),8.75,8.5)]));
   // Each impact grows from a fixed point on the curved shield. All three
   // fracture patterns share the same lifetime, regardless of the hit ratio.
   const impactSites=[[1.27,-1.13],[.79,3.36],[.29,-5.36]];
@@ -1599,13 +1766,9 @@
   }
 
   // AAA collapsed charred quadruped walker wrecks + infantry corpse renderer.
-  const walkerWrecks=new Map();
   function walkerWreckPart(heavy,role) {
-    const key=(heavy?'H':'L')+role;
-    let p=walkerWrecks.get(key);
-    if(p) return p;
     const S=heavy?1.55:1;
-    p=part(heavy?44:28,heavy?34:23,()=>{
+    return part(heavy?44:28,heavy?34:23,()=>{
       // Splayed collapsed spider legs folded flat on the ground
       at(0,0,0,()=>{
         for(let idx=0;idx<4;++idx) {
@@ -1635,41 +1798,47 @@
       wear(-14*S,-10*S,28*S,20*S,48);
       ink.restore();
     },heavy?18:11.5,heavy?17:11.5,heavy);
-    walkerWrecks.set(key,p);
-    return p;
   }
   function drawCorpseCustom(c,t,life,fade,px,ctx) {
-    if(!active()||!c) return false;
+    ctx=ctx||api.ctx;
+    if(!active()||!c||!ctx) return false;
     if((c.veh||c.boss)&&!c.robo) return false;
+    const a=c.a||0, k=(c.r||6)/6;
     if(c.robo) {
-      const heavy=c.robo===2, role=(c.wp&&ROBO_MZ[c.wp])?c.wp:(ROBO_ROLE[c.type]||(heavy?'cannon':'rifle'));
-      const k=(c.r||6)/6*(heavy?.82:1);
+      const heavy=c.robo===2;
       const wFade=heavy?fade:min(fade,1-max(0,t-1.2)/.6);
-      if(wFade<=.01) return true;
-      const spr=sprite(walkerWreckPart(heavy,role));
-      local(ctx,c.x,c.y,c.a||0,k);
-      drop(ctx,spr,c.a||0,1,.45*wFade);
-      const prevA=ctx.globalAlpha;
-      ctx.globalAlpha=prevA*wFade; draw(ctx,spr); ctx.globalAlpha=prevA;
+      if(wFade<=0) return true;
+      const role=Object.hasOwn(mounts,c.wp)?c.wp:ROBO_ROLE[c.type];
+      const parts=walkerWrecks[+heavy], spr=sprite(parts[role]||parts[heavy?'cannon':'rifle']);
+      local(ctx,c.x,c.y,a,k*(heavy?.82:1));
+      ctx.globalAlpha*=wFade;
+      drop(ctx,spr,a,1,.45);
+      draw(ctx,spr);
       ctx.restore(); return true;
     }
     const hvt=c.el||c.hvt;
     const type=(hvt==='off'||hvt==='shd')?hvt:c.mech?'mech':c.type;
     if(!Object.hasOwn(enemyCorpses,type)) return false;
-    const k=(c.r||6)/6, u=min(1,t/.26), ease=1-(1-u)*(1-u);
-    const stand=sprite(footmen[type]), dead=sprite(enemyCorpses[type]);
-    const prevA=ctx.globalAlpha;
-    local(ctx,c.x,c.y,c.a||0,k);
-    ctx.translate(-ease*3.2,0); ctx.rotate((c.sp||0)*ease*.6);
+    if(fade<=0) return true;
+    // The impact moves both silhouettes together. Ease the slide out early,
+    // then settle the pose with complementary smoothstep weights.
+    const u=min(1,max(0,t)/.24), ease=1-(1-u)**3, blend=u*u*(3-2*u);
+    const turn=(c.sp||0)*ease*.38, alpha=ctx.globalAlpha*fade;
+    local(ctx,c.x,c.y,a,k);
+    ctx.translate(-ease*2.4,0); ctx.rotate(turn);
     if(u<1) {
-      ctx.globalAlpha=prevA*(1-u)*fade;
-      ctx.save(); ctx.scale(1-ease*.25,1); draw(ctx,stand);
-      if(type==='shd') { local(ctx,5.28,0); draw(ctx,sprite(shield)); ctx.restore(); }
-      ctx.restore();
+      const stand=sprite(footmen[type]);
+      ctx.globalAlpha=alpha*(1-blend);
+      drop(ctx,stand,a+turn,k,.41,1-.8*ease);
+      draw(ctx,stand);
+      if(type==='shd') draw(ctx,sprite(shield),5.28);
     }
-    drop(ctx,dead,c.a||0,1,.35*ease*fade);
-    ctx.globalAlpha=prevA*ease*fade; draw(ctx,dead);
-    ctx.globalAlpha=prevA;
+    if(u>0) {
+      const dead=sprite(enemyCorpses[type]);
+      ctx.globalAlpha=alpha*blend;
+      drop(ctx,dead,a+turn,1,.35,.19);
+      draw(ctx,dead);
+    }
     ctx.restore(); return true;
   }
 
@@ -2330,21 +2499,33 @@
       }
     }
   }
+  // Fixed descriptors avoid allocating a composite walker key per draw.
+  const walkerWrecks=[false,true].map(heavy=>Object.fromEntries(
+    Object.keys(mounts).map(role=>[role,walkerWreckPart(heavy,role)])));
+  function warmGroundPart(p) {
+    const s=sprite(p);
+    if(!s.sd) s.sd=tint(s,true);
+  }
   function prewarm() {
     if(!active()) return;
     const dt=clamp(api.tierOf?.('dmg')|0,0,armies[1].length-1);
     const st=clamp(api.tierOf?.('squad')|0,0,armies[0].length-1);
     sprite(armies[1][dt].art); sprite(armies[0][st].art);
-    sprite(armies[0][st].downed);
-    if(alternates[support[st]]) {
-      sprite(alternates[support[st]].art);
-      sprite(alternates[support[st]].downed);
-    }
+    if(alternates[support[st]]) sprite(alternates[support[st]].art);
+    for(const army of armies) for(const m of army) warmGroundPart(m.downed);
+    for(const w in alternates) warmGroundPart(alternates[w].downed);
     sprite(boot);
     for(let i=0;i<flares.length;++i) sprite(flares[i]);
     sprite(upper); sprite(lower); sprite(piston); sprite(claw);
-    for(const k in footmen) sprite(footmen[k]);
-    for(const k of ['grunt','runner','brute','shooter','bomber']) sprite(enemyCorpses[k]);
+    sprite(shield);
+    for(const k in footmen) {
+      warmGroundPart(footmen[k]);
+      warmGroundPart(enemyCorpses[k]);
+    }
+    for(const role in mounts) {
+      const heavy=role==='mg'||role==='cannon'||role==='rack';
+      warmGroundPart(walkerWrecks[+heavy][role]);
+    }
   }
   V.on('startRun',prewarm,10);
   V.on('renderWorldAAA',()=>{beginFrame(); return false;},-10);

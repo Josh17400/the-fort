@@ -788,7 +788,14 @@ uniform float uVision;
 uniform float uNightK;
 uniform float uLamp;
 uniform float uTime;
-uniform float uFogK;      // storm fog intensity
+uniform float uFogK;      // sandstorm / blizzard intensity (0..1)
+uniform float uStormIn;   // sight() * 0.80
+uniform float uStormEdge; // sight() * 1.03
+uniform vec3 uStormCol0;  // inner translucent haze color (linear)
+uniform vec3 uStormCol1;  // mid dust-wall color (linear)
+uniform vec3 uStormCol2;  // outer dense dust color (linear)
+uniform vec3 uSunCol;     // directional sun/moon radiance (linear)
+uniform vec3 uAmbCol;     // hemisphere ambient (linear)
 uniform vec3 uHazeCol;
 uniform float uHazeStr;
 uniform float uHdrScale;
@@ -841,6 +848,26 @@ void main() {
   vec3 deepCol = vec3(0.003, 0.004, 0.007);
   vec3 fogCol = mix(rimCol, deepCol, smoothstep(0.15, 0.88, t1));
 
+  // Native GPU Sandstorm / Blizzard Dust Veil (100% circular, organic FBM swirl, zero vertical bands!)
+  vec3 stormRgb = vec3(0.0);
+  float stormA = 0.0;
+  if (uFogK > 0.005) {
+    float sIn = max(12.0, uStormIn);
+    float sEdge = max(sIn + 14.0, uStormEdge);
+    float snS = 1.0 / max(sEdge * 0.24, 20.0);
+    // Diagonal wind-blown billowing dust/snow layers anchored to world space
+    vec2 w1 = wp * snS + vec2(-uTime * 0.62, uTime * 0.27);
+    vec2 w2 = wp * (snS * 2.05) + vec2(-uTime * 1.08 + 5.3, uTime * 0.46 + 11.7);
+    float swirl = fbm2(w1) * 0.65 + fbm2(w2) * 0.35;
+    float edgeWob = (swirl - 0.5) * (sEdge - sIn) * 0.58;
+    float wallT = smoothstep(sIn, sEdge, dd + edgeWob);
+    // Inner core stays crisp & readable (0.11*uFogK), rising smoothly to rich swirling dust wall (0.78*uFogK)
+    stormA = clamp(mix(0.11, 0.78, wallT) * uFogK * (0.86 + 0.24 * swirl), 0.0, 0.84);
+    vec3 stormLit = max(vec3(0.14, 0.15, 0.20), uAmbCol * 1.22 + uSunCol * 0.76);
+    vec3 sCol = mix(uStormCol0, mix(uStormCol1, uStormCol2, wallT), smoothstep(0.0, 0.65, wallT));
+    stormRgb = sCol * stormLit * (0.86 + 0.28 * swirl);
+  }
+
   // Crisp twinkling starfield beyond the fog at night
   vec3 stars = vec3(0.0);
   if (uLamp > 0.04 && dd > uVision * 1.12) {
@@ -860,9 +887,11 @@ void main() {
 
   // Subtle dusk/dawn warm or cool atmospheric wash inside vision
   vec3 haze = uHazeCol * uHazeStr * (1.0 - fogA * 0.7);
-  vec3 outRgb = fogCol * fogA + stars + haze;
-  oScene = vec4(outRgb * uHdrScale, fogA);
-  oBloom = vec4((stars * 0.7 + haze * 0.2) * uHdrScale, fogA * 0.9);
+  // Premultiplied Porter-Duff composite: outer Fog-of-War over Sandstorm/Blizzard veil
+  vec3 outRgb = fogCol * fogA + (stormRgb * stormA) * (1.0 - fogA) + stars + haze;
+  float outA = clamp(fogA + stormA * (1.0 - fogA), 0.0, 1.0);
+  oScene = vec4(outRgb * uHdrScale, outA);
+  oBloom = vec4((stars * 0.7 + haze * 0.2) * uHdrScale, clamp(fogA * 0.9 + stormA * 0.35, 0.0, 1.0));
 }`;
 
   // 5. Dual-Filter Kawase HDR Bloom (Downsample & 9-Tap Tent Upsample)
@@ -1801,7 +1830,9 @@ void main() {
     ]);
     pFog = linkProgram(SH_FULLSCREEN_VS, SH_FOG_FS, 'fog', [
       'uRes', 'uCamOff', 'uCamScale', 'uVision', 'uNightK', 'uLamp',
-      'uTime', 'uFogK', 'uHazeCol', 'uHazeStr', 'uHdrScale'
+      'uTime', 'uFogK', 'uStormIn', 'uStormEdge',
+      'uStormCol0', 'uStormCol1', 'uStormCol2', 'uSunCol', 'uAmbCol',
+      'uHazeCol', 'uHazeStr', 'uHdrScale'
     ]);
     pKawase = linkProgram(SH_FULLSCREEN_VS, SH_KAWASE_FS, 'kawase', ['uSrc', 'uTexel', 'uOffset', 'uPass']);
     pComp = linkProgram(SH_FULLSCREEN_VS, SH_COMPOSITE_FS, 'composite', [
@@ -3363,10 +3394,37 @@ void main() {
     }
   }
 
-  // ==================== GPU ATMOSPHERIC FOG PASS ====================
-  function renderGPUFog(G) {
+  // ==================== GPU ATMOSPHERIC FOG + NATIVE SANDSTORM / BLIZZARD PASS ====================
+  const DEFAULT_STORM_PAL = ['210,165,98', '205,160,92', '186,142,82', '240,210,150'];
+  const FALLBACK_STORM_STREAK = { r: 240, g: 210, b: 150, u: 0x96d2f0, a: 1 };
+  const _stormC0 = [0.65, 0.40, 0.14];
+  const _stormC1 = [0.62, 0.37, 0.12];
+  const _stormC2 = [0.51, 0.29, 0.09];
+  // Precomputed deterministic wind streak seeds (zero per-frame allocations)
+  const STORM_STREAK_N = 120;
+  const _stormU = new Float32Array(STORM_STREAK_N);
+  const _stormV = new Float32Array(STORM_STREAK_N);
+  for (let i = 0; i < STORM_STREAK_N; i++) {
+    _stormU[i] = Math.abs(Math.sin(i * 12.9898 + 78.233) * 43758.5453) % 1;
+    _stormV[i] = Math.abs(Math.sin(i * 39.3468 + 11.135) * 24634.6345) % 1;
+  }
+
+  function getStormPalette(api) {
+    const lk = (api && typeof api.tLook === 'function') ? api.tLook() : (typeof global.tLook === 'function' ? global.tLook() : null);
+    if (lk && lk.storm && lk.storm.length >= 4) return lk.storm;
+    if (Array.isArray(global.STORM_DUST) && global.STORM_DUST.length >= 4) return global.STORM_DUST;
+    return DEFAULT_STORM_PAL;
+  }
+
+  function renderGPUFog(api, G) {
     flushInst();
     const g = gl;
+    const fogK = G.fogK || 0;
+    const sp = getStormPalette(api);
+    parseRgbCsv(sp[0], _stormC0);
+    parseRgbCsv(sp[1], _stormC1);
+    parseRgbCsv(sp[2], _stormC2);
+
     g.useProgram(pFog.p);
     g.uniform2f(pFog.u.uRes, curResW, curResH);
     g.uniform2f(pFog.u.uCamOff, curCamOffX, curCamOffY);
@@ -3375,7 +3433,14 @@ void main() {
     g.uniform1f(pFog.u.uNightK, curNightK);
     g.uniform1f(pFog.u.uLamp, curLamp);
     g.uniform1f(pFog.u.uTime, curTime);
-    g.uniform1f(pFog.u.uFogK, G.fogK || 0);
+    g.uniform1f(pFog.u.uFogK, fogK);
+    g.uniform1f(pFog.u.uStormIn, curSightRad * 0.80);
+    g.uniform1f(pFog.u.uStormEdge, curSightRad * 1.03);
+    g.uniform3f(pFog.u.uStormCol0, _stormC0[0], _stormC0[1], _stormC0[2]);
+    g.uniform3f(pFog.u.uStormCol1, _stormC1[0], _stormC1[1], _stormC1[2]);
+    g.uniform3f(pFog.u.uStormCol2, _stormC2[0], _stormC2[1], _stormC2[2]);
+    g.uniform3f(pFog.u.uSunCol, curSunCol[0], curSunCol[1], curSunCol[2]);
+    g.uniform3f(pFog.u.uAmbCol, curAmbCol[0], curAmbCol[1], curAmbCol[2]);
     g.uniform3f(pFog.u.uHazeCol, curHazeCol[0], curHazeCol[1], curHazeCol[2]);
     g.uniform1f(pFog.u.uHazeStr, curHazeStr);
     g.uniform1f(pFog.u.uHdrScale, hdrFloat ? 1.0 : 0.5);
@@ -3383,6 +3448,49 @@ void main() {
     g.bindVertexArray(fsVAO);
     g.drawArrays(g.TRIANGLES, 0, 3);
     frDraws++;
+  }
+
+  // GPU-instanced blowing sand / snow wind streaks (zero compound arcs, zero gradients, pan-accurate!)
+  function renderStormStreaks(api, G, sc) {
+    const k = G.fogK || 0;
+    if (!(k > 0.005)) return;
+    const sp = getStormPalette(api);
+    const col = parseRgbCsvObj(sp[3], FALLBACK_STORM_STREAK);
+    const nightMul = 0.45 + 0.55 * (1.0 - curNightK);
+    const r = Math.round(col.r * nightMul);
+    const g = Math.round(col.g * nightMul);
+    const b = Math.round(col.b * nightMul);
+    const rgba = packRGBA4(r, g, b, Math.min(0.42, 0.30 * k));
+    const s = curCamScale;
+    // Tile cleanly across the visible viewport centered on camera pan (curCamX, curCamY)
+    const halfW = curResW * 0.5 / Math.max(s, 1e-4) + 50;
+    const halfH = curResH * 0.5 / Math.max(s, 1e-4) + 50;
+    const spanW = halfW * 2;
+    const spanH = halfH * 2;
+    const hw = Math.max(0.45, 0.65 / Math.max(0.2, sc || 1));
+    // Wind direction (-1, +0.43) normalized
+    const invLen = 1 / Math.hypot(1, 0.43);
+    const ux = -invLen, uy = 0.43 * invLen;
+    const ma = s * ux, mb = s * uy, mc = -s * uy, md = s * ux;
+    const t = curTime;
+    for (let i = 0; i < STORM_STREAK_N; i++) {
+      const u = _stormU[i];
+      const v = _stormV[i];
+      const spd = 150 + u * 150;
+      const len = 12 + v * 30;
+      // Seamless world-locked wrap into [curCamX - halfW, curCamX + halfW]
+      const rawX = u * spanW + t * spd - (curCamX - halfW);
+      const rawY = v * spanH - t * spd * 0.43 - (curCamY - halfH);
+      const wx = ((rawX % spanW) + spanW) % spanW + (curCamX - halfW);
+      const wy = ((rawY % spanH) + spanH) % spanH + (curCamY - halfH);
+      pushInst(
+        ma, mb, mc, md,
+        curCamOffX + wx * s, curCamOffY + wy * s,
+        -hw, -hw, len + 2 * hw, 2 * hw,
+        len * 0.5, hw, 0, 0,
+        rgba, MODE_CAPSULE, BLEND_UNLIT, MAT_FX, 0, 0.6, 0, 0, 0
+      );
+    }
   }
 
   // ==================== POST-PROCESSING (BLOOM + DISTORTION + CAS + ACES) ====================
@@ -3732,10 +3840,10 @@ void main() {
       // 7. AAA Combat & Gunfire Spectacle (GPU-instanced fireballs, ribbons, brass, embers, barrel heat)
       renderAAAFx(api, G, DN, p.vision);
 
-      // 8. Storm & GPU Atmospheric Fog-of-War + Night Starfield
-      setMaterial(MAT_FX, 0.4, 0, false);
-      if (typeof global.drawStorm === 'function') global.drawStorm();
-      renderGPUFog(G);
+      // 8. Native GPU Sandstorm / Blizzard Blowing Streaks + Dust Veil + Atmospheric Fog-of-War + Night Starfield
+      // (NEVER route index.html's compound-arc Canvas2D drawStorm() through WREC! Streaks run before fog so outer Fog-of-War masks them cleanly.)
+      renderStormStreaks(api, G, p.sc);
+      renderGPUFog(api, G);
 
       // 9. High-Altitude Sky, Aircraft, Transports, Strike Jets, Gunships, Helicopters & Precip (above fog)
       setMaterial(MAT_AIRCRAFT, 0.85, 0.25, false);
