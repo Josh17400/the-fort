@@ -31,7 +31,7 @@
       id: 'behemoth',
       name: 'BEHEMOTH',
       shortName: 'BEHEMOTH',
-      role: 'AT-AT Quad-Legged Siege Walker',
+      role: 'Quad-Legged Siege Walker',
       classLabel: 'GROUND SIEGE WALKER',
       layer: 'ground',
       gateWave: 35,
@@ -1320,7 +1320,7 @@
 
   // ==================== INDIVIDUAL SUPER WEAPON COMBAT LOOPS ====================
 
-  // ---- 1. BEHEMOTH (AT-AT Quad-Legged Siege Walker) ----
+  // ---- 1. BEHEMOTH (Quad-Legged Siege Walker) ----
   function updateBehemoth(sw, dt, ph, refHp) {
     const api = getApi();
     const G = api.G;
@@ -1388,7 +1388,7 @@
     // Lock stridePhase 1:1 to real world distance moved (TAU / 26 matches ±6.0u planted foot travel)
     if (movedDist > 0) {
       sw.stridePhase += movedDist * (TAU / 26);
-      const stepIdx = floor(sw.stridePhase / (PI * 0.5)); // Heavy 4-beat AT-AT footfalls
+      const stepIdx = floor(sw.stridePhase / (PI * 0.5)); // Heavy 4-beat quadruped footfalls
       if (stepIdx !== sw.lastStepIdx) {
         sw.lastStepIdx = stepIdx;
         const beat = ((stepIdx % 4) + 4) % 4;
@@ -1406,7 +1406,7 @@
     sw.speed += (targetSpeed - sw.speed) * min(1, dt * 6.5);
     if (sw.speed < 0.005) sw.speed = 0;
 
-    // Clamp armored AT-AT command head cleanly within ±55° (±0.96 rad) relative to chassis heading
+    // Clamp armored command head cleanly within ±55° (±0.96 rad) relative to chassis heading
     const desiredHead = tgt ? atan2(tgt.y - sw.y, tgt.x - sw.x) : sw.legAng;
     const clampedRelHead = clamp(wrapAng(desiredHead - sw.legAng), -0.96, 0.96);
     const clampedHead = sw.legAng + clampedRelHead;
