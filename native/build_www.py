@@ -38,8 +38,8 @@ INFO_PLIST = NATIVE / "ios" / "App" / "App" / "Info.plist"
 PBXPROJ = NATIVE / "ios" / "App" / "App.xcodeproj" / "project.pbxproj"
 # Files next to index.html that the page loads by relative path.
 ROOT_FILES = ("apple-touch-icon.png",)
-# Folders next to index.html that the page loads from by relative path (the soundtrack).
-ROOT_DIRS = ("music",)
+# Folders next to index.html that the page loads from by relative path (soundtrack + v2 JS modules).
+ROOT_DIRS = ("music", "js")
 WWW = NATIVE / "www"
 MARKER = "<head>"
 INJECTED = ('src="capacitor.js"', 'src="shell.js"', "window.FORT_BUILD", "window.FORT_ADS")

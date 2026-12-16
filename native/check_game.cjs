@@ -1,5 +1,6 @@
 // Static checks on the game (../index.html), light enough for the CI runner (no browser):
 //   - every inline <script> block compiles (a syntax error names its line in index.html)
+//   - every external js/*.js module referenced by index.html compiles (and js/v2_core.js is present)
 //   - PLAT_IDS has every key build_www.py and the shell rely on
 //   - every store product id is fort_-prefixed (App Store product ids are unique per developer
 //     account, and Euchre Unleashed already sells unprefixed ones)
@@ -123,16 +124,88 @@ function checkGame(html) {
   return { fails, skus };
 }
 
-module.exports = { scriptBlocks, compileBlocks, checkGame };
+// External local <script src="js/..."> tags referenced by html.
+function externalScripts(html) {
+  const out = [];
+  const seen = new Set();
+  const re = /<script\b([^>]*)>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const sm = /\bsrc\s*=\s*["']([^"'#?]+)["']/i.exec(m[1]);
+    if (!sm) continue;
+    const rel = sm[1].replace(/^\.\//, '');
+    if (!/^js\/.*\.js$/i.test(rel) || seen.has(rel)) continue;
+    seen.add(rel);
+    out.push(rel);
+  }
+  return out;
+}
+
+// Syntax-checks every js/*.js file loaded by index.html (plus any present js/*.js sibling files).
+// When opts.requireAll is true (check_www.cjs), every referenced js/*.js must exist on disk.
+function compileExternalScripts(html, baseDir, opts) {
+  const requireAll = !!(opts && opts.requireAll);
+  const fails = [];
+  const skipped = [];
+  const checked = [];
+  const refs = externalScripts(html);
+  const seen = new Set(refs);
+
+  for (const rel of refs) {
+    const full = path.join(baseDir, rel);
+    if (!fs.existsSync(full)) {
+      if (requireAll || rel === 'js/v2_core.js') {
+        fails.push('missing required script: ' + rel);
+      } else {
+        skipped.push(rel);
+      }
+      continue;
+    }
+    try {
+      const code = fs.readFileSync(full, 'utf8');
+      new vm.Script(code, { filename: rel });
+      checked.push(rel);
+    } catch (e) {
+      const where = (e.stack || '').split('\n')[0];
+      fails.push('syntax error in ' + where + ' :: ' + e.message);
+    }
+  }
+
+  // Also syntax-check any additional js/*.js files on disk so no module slips past CI.
+  const jsDir = path.join(baseDir, 'js');
+  if (fs.existsSync(jsDir) && fs.statSync(jsDir).isDirectory()) {
+    for (const entry of fs.readdirSync(jsDir).sort()) {
+      if (!entry.endsWith('.js')) continue;
+      const rel = 'js/' + entry;
+      if (seen.has(rel)) continue;
+      seen.add(rel);
+      const full = path.join(jsDir, entry);
+      try {
+        const code = fs.readFileSync(full, 'utf8');
+        new vm.Script(code, { filename: rel });
+        checked.push(rel);
+      } catch (e) {
+        const where = (e.stack || '').split('\n')[0];
+        fails.push('syntax error in ' + where + ' :: ' + e.message);
+      }
+    }
+  }
+
+  return { fails, checked, skipped, count: checked.length };
+}
+
+module.exports = { scriptBlocks, compileBlocks, externalScripts, compileExternalScripts, checkGame };
 
 if (require.main === module) {
   const file = path.resolve(process.argv[2] || path.join(__dirname, '..', 'index.html'));
   const html = fs.readFileSync(file, 'utf8');
   const c = compileBlocks(html, path.basename(file));
+  const ext = compileExternalScripts(html, path.dirname(file), { requireAll: false });
   const g = checkGame(html);
-  const fails = c.fails.concat(g.fails);
-  console.log('check_game: ' + c.count + ' script block(s) compiled, ' + g.skus.length + ' products (' + g.skus.join(', ') + '), ' +
-    Object.keys(CONTRACT).length + ' Shell members');
+  const fails = c.fails.concat(ext.fails, g.fails);
+  console.log('check_game: ' + c.count + ' inline script block(s) + ' + ext.count + ' js module(s) compiled' +
+    (ext.skipped.length ? ' (' + ext.skipped.length + ' pending: ' + ext.skipped.join(', ') + ')' : '') + ', ' +
+    g.skus.length + ' products (' + g.skus.join(', ') + '), ' + Object.keys(CONTRACT).length + ' Shell members');
   fails.forEach((f) => console.log('  FAIL ' + f));
   process.exit(fails.length ? 1 : 0);
 }

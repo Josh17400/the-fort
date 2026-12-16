@@ -11,7 +11,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { compileBlocks, checkGame } = require('./check_game.cjs');
+const { compileBlocks, compileExternalScripts, checkGame } = require('./check_game.cjs');
 
 const WWW = path.join(__dirname, 'www');
 const fails = [];
@@ -60,12 +60,13 @@ if (fs.existsSync(fontsCss)) {
 const missing = [...new Set(refs)].filter((r) => !fs.existsSync(path.join(WWW, r.replace(/^\.\//, ''))));
 need(!missing.length, 'referenced but missing from www: ' + missing.join(', '));
 
-// the game itself
+// the game itself (inline blocks + bundled js/*.js modules)
 const c = compileBlocks(html, 'www/index.html');
+const ext = compileExternalScripts(html, WWW, { requireAll: true });
 const g = checkGame(html);
-fails.push(...c.fails, ...g.fails);
+fails.push(...c.fails, ...ext.fails, ...g.fails);
 
-console.log('check_www: ' + c.count + ' script block(s) compiled, ' + new Set(refs).size + ' local file(s) present, shell ' +
+console.log('check_www: ' + c.count + ' inline script block(s) + ' + ext.count + ' js module(s) compiled, ' + new Set(refs).size + ' local file(s) present, shell ' +
   (shell > 0 ? 'injected' : 'MISSING') + (bn ? ', build ' + bn : '') + ', ' + (adMode || '?') + ' ads');
 fails.forEach((f) => console.log('  FAIL ' + f));
 process.exit(fails.length ? 1 : 0);
